@@ -103,16 +103,26 @@
     'Type a message...': '메시지를 입력하세요...',
   };
 
-  const EXACT = Object.assign(
-    Object.create(null),
-    BUILTIN_EXACT,
-    (window.__ag_i18n_config && window.__ag_i18n_config.dict && window.__ag_i18n_config.dict.exact) || {}
-  );
   const PLACEHOLDERS = Object.assign(
     Object.create(null),
     BUILTIN_PLACEHOLDERS,
     (window.__ag_i18n_config && window.__ag_i18n_config.dict && window.__ag_i18n_config.dict.placeholders) || {}
   );
+  const EXACT = Object.assign(
+    Object.create(null),
+    BUILTIN_EXACT,
+    PLACEHOLDERS,
+    (window.__ag_i18n_config && window.__ag_i18n_config.dict && window.__ag_i18n_config.dict.exact) || {}
+  );
+
+  const PLACEHOLDERS_LOWER = Object.create(null);
+  for (const pk in PLACEHOLDERS) {
+    if (!Object.prototype.hasOwnProperty.call(PLACEHOLDERS, pk)) continue;
+    const pv = PLACEHOLDERS[pk];
+    if (typeof pv === 'string') {
+      PLACEHOLDERS_LOWER[pk.toLowerCase()] = pv;
+    }
+  }
 
   const EXACT_LOWER = Object.create(null);
   const TRANSLATED_VALUES = new Set();
@@ -130,10 +140,10 @@
     if (Object.prototype.hasOwnProperty.call(EXACT, text)) return EXACT[text];
     const lk = text.toLowerCase();
     if (Object.prototype.hasOwnProperty.call(EXACT_LOWER, lk)) return EXACT_LOWER[lk];
-    if (/\s{2,}|[\r\n]/.test(text)) {
-      const collapsed = text.replace(/\s+/g, ' ').trim();
-      if (Object.prototype.hasOwnProperty.call(EXACT, collapsed)) return EXACT[collapsed];
-      const clk = collapsed.toLowerCase();
+    const cleaned = text.replace(/[\u200B-\u200D\uFEFF]/g, '').replace(/[\u00A0\s]+/g, ' ').trim();
+    if (cleaned && cleaned !== text) {
+      if (Object.prototype.hasOwnProperty.call(EXACT, cleaned)) return EXACT[cleaned];
+      const clk = cleaned.toLowerCase();
       if (Object.prototype.hasOwnProperty.call(EXACT_LOWER, clk)) return EXACT_LOWER[clk];
     }
     return null;
@@ -1070,12 +1080,13 @@
   const originalTextMap = new WeakMap();
   const lastTranslatedMap = new WeakMap();
   const originalAttrMap = new WeakMap();
-  const ATTRS = ['placeholder', 'title', 'aria-label', 'data-tooltip'];
+  const ATTRS = ['placeholder', 'data-placeholder', 'title', 'aria-label', 'data-tooltip'];
 
   function isIgnoredSelf(el) {
     if (!el || el.nodeType !== 1) return false;
     const tag = el.tagName;
     if (
+      tag === 'HEAD' ||
       tag === 'CODE' ||
       tag === 'PRE' ||
       tag === 'SCRIPT' ||
@@ -1101,7 +1112,7 @@
       return true;
     }
     const cls = typeof el.className === 'string' ? el.className : '';
-    if (cls && /\bmaterial-(?:icons|symbols)\b/.test(cls)) {
+    if (cls && /\bmaterial-(?:icons|symbols)\b/.test(cls) && el.children.length === 0) {
       return true;
     }
     return false;
@@ -1113,7 +1124,7 @@
     if (
       el.closest &&
       el.closest(
-        '#ag-sidebar-native-widget, #ag-i18n-toast, pre, code, svg, .monaco-editor, .code-block, .xterm, .terminal, .markdown, .prose, [class*="material-icons"], [class*="material-symbols"]'
+        '#ag-sidebar-native-widget, #ag-i18n-toast, head, pre, code, svg, .monaco-editor, .code-block, .xterm, .terminal, .markdown, .prose'
       )
     ) {
       return true;
@@ -1273,7 +1284,6 @@
     const parent = node.parentElement;
     if (!parent) return;
     if (!skipAncestorCheck && shouldIgnoreElement(parent)) return;
-    if (isUserContentContext(parent)) return;
 
     const raw = node.nodeValue;
     if (!raw) return;
@@ -1281,6 +1291,22 @@
 
     const trimmed = raw.trim();
     if (!trimmed) return;
+
+    if (isUserContentContext(parent)) {
+      // Allow known rich-editor placeholder overlays (long prompt strings or explicit placeholder elements)
+      const phKo = PLACEHOLDERS[trimmed] || PLACEHOLDERS_LOWER[trimmed.toLowerCase()];
+      const isPlaceholderEl =
+        trimmed.length >= 16 ||
+        parent.getAttribute('aria-hidden') === 'true' ||
+        (typeof parent.className === 'string' && /placeholder/i.test(parent.className));
+      if (phKo && phKo !== trimmed && isPlaceholderEl) {
+        if (!originalTextMap.has(node)) originalTextMap.set(node, raw);
+        const next = raw.replace(trimmed, phKo);
+        lastTranslatedMap.set(node, next);
+        node.nodeValue = next;
+      }
+      return;
+    }
 
     const deleteProjBtn = parent.closest && parent.closest('[data-testid="delete-project-button"]');
     if (deleteProjBtn) {
@@ -1323,8 +1349,8 @@
       if (!trimmed || TRANSLATED_VALUES.has(trimmed)) continue;
 
       const translated =
-        attr === 'placeholder'
-          ? PLACEHOLDERS[trimmed] || translateString(trimmed, false)
+        attr === 'placeholder' || attr === 'data-placeholder'
+          ? PLACEHOLDERS[trimmed] || PLACEHOLDERS_LOWER[trimmed.toLowerCase()] || translateString(trimmed, false)
           : translateString(trimmed, false);
       if (translated && translated !== trimmed) {
         let saved = originalAttrMap.get(el);
@@ -1344,12 +1370,13 @@
   }
 
   const observedShadowRoots = new WeakSet();
+  const observedSubDocs = new WeakSet();
   const OBSERVER_CONFIG = {
     childList: true,
     subtree: true,
     characterData: true,
     attributes: true,
-    attributeFilter: ['aria-label', 'title', 'placeholder', 'data-tooltip'],
+    attributeFilter: ['aria-label', 'title', 'placeholder', 'data-placeholder', 'data-tooltip'],
   };
 
   function observeShadowRootIfNeeded(sr) {
@@ -1357,6 +1384,14 @@
     try {
       observedShadowRoots.add(sr);
       activeObserver.observe(sr, OBSERVER_CONFIG);
+    } catch (_e) {}
+  }
+
+  function observeSubDocIfNeeded(doc) {
+    if (!doc || !doc.documentElement || !activeObserver || observedSubDocs.has(doc)) return;
+    try {
+      observedSubDocs.add(doc);
+      activeObserver.observe(doc.documentElement, OBSERVER_CONFIG);
     } catch (_e) {}
   }
 
@@ -1374,6 +1409,15 @@
       if (root.shadowRoot) {
         observeShadowRootIfNeeded(root.shadowRoot);
         walkTranslateSubtree(root.shadowRoot);
+      }
+      if (root.tagName === 'IFRAME') {
+        try {
+          const subDoc = root.contentDocument;
+          if (subDoc && subDoc.body) {
+            observeSubDocIfNeeded(subDoc);
+            walkTranslateSubtree(subDoc.body);
+          }
+        } catch (_e) {}
       }
     }
 
@@ -1396,11 +1440,19 @@
 
     const textNodes = [];
     const shadowRoots = [];
+    const subDocs = [];
     let cur;
     while ((cur = walker.nextNode())) {
       if (cur.nodeType === 1) {
         translateElementAttributes(cur, true);
         if (cur.shadowRoot) shadowRoots.push(cur.shadowRoot);
+        if (cur.tagName === 'IFRAME') {
+          try {
+            if (cur.contentDocument && cur.contentDocument.body) {
+              subDocs.push(cur.contentDocument);
+            }
+          } catch (_e) {}
+        }
       } else {
         textNodes.push(cur);
       }
@@ -1411,6 +1463,10 @@
     for (let i = 0; i < shadowRoots.length; i++) {
       observeShadowRootIfNeeded(shadowRoots[i]);
       walkTranslateSubtree(shadowRoots[i]);
+    }
+    for (let i = 0; i < subDocs.length; i++) {
+      observeSubDocIfNeeded(subDocs[i]);
+      walkTranslateSubtree(subDocs[i].body);
     }
   }
 
@@ -2396,7 +2452,7 @@
   }
 
   function startObserver() {
-    const target = document.body || document.documentElement;
+    const target = document.documentElement || document.body;
     if (!target) {
       setTimeout(startObserver, 30);
       return;
@@ -2458,38 +2514,40 @@
 
     activeObserver.observe(target, OBSERVER_CONFIG);
 
-    // Re-scan dynamically hydrated popovers / menus shortly after click interactions
+    // Re-scan dynamically hydrated popovers / portals / menus after pointer/click/key interactions
     if (!window.__ag_popover_rescan_v3) {
       window.__ag_popover_rescan_v3 = true;
       let popTimer1 = null;
       let popTimer2 = null;
-      const rescanPopovers = () => {
+      let popTimer3 = null;
+      const rescanDocumentUi = () => {
         if (currentMode !== MODES.KOREAN || isProcessing) return;
-        const popups = document.querySelectorAll(
-          '[role="menu"], [role="listbox"], [role="dialog"], [data-radix-popper-content-wrapper], [popover]'
-        );
-        if (!popups || popups.length === 0) return;
+        const root = document.documentElement || document.body;
+        if (!root) return;
         isProcessing = true;
         try {
-          for (let i = 0; i < popups.length; i++) {
-            walkTranslateSubtree(popups[i]);
-          }
+          walkTranslateSubtree(root);
         } finally {
           if (activeObserver) activeObserver.takeRecords();
           isProcessing = false;
         }
       };
-      document.addEventListener(
-        'click',
-        () => {
-          if (currentMode !== MODES.KOREAN) return;
-          if (popTimer1) clearTimeout(popTimer1);
-          if (popTimer2) clearTimeout(popTimer2);
-          popTimer1 = setTimeout(rescanPopovers, 40);
-          popTimer2 = setTimeout(rescanPopovers, 180);
-        },
-        true
-      );
+      const scheduleInteractiveRescan = () => {
+        if (currentMode !== MODES.KOREAN) return;
+        if (popTimer1) clearTimeout(popTimer1);
+        if (popTimer2) clearTimeout(popTimer2);
+        if (popTimer3) clearTimeout(popTimer3);
+        popTimer1 = setTimeout(rescanDocumentUi, 40);
+        popTimer2 = setTimeout(rescanDocumentUi, 160);
+        popTimer3 = setTimeout(rescanDocumentUi, 420);
+      };
+      document.addEventListener('pointerdown', scheduleInteractiveRescan, true);
+      document.addEventListener('click', scheduleInteractiveRescan, true);
+      document.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' || ev.key === ' ' || ev.key === 'Escape' || ev.key === 'ArrowDown' || ev.key === '/') {
+          scheduleInteractiveRescan();
+        }
+      }, true);
     }
 
     if (themeObserver) themeObserver.disconnect();
