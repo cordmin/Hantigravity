@@ -438,6 +438,36 @@ function patchUtilsJs(code) {
         } catch (_e) {}
     };
 
+    function __agGetQuotaCachePath() {
+        try {
+            if (electron_1.app && typeof electron_1.app.getPath === 'function') {
+                return path_1.default.join(electron_1.app.getPath('userData'), 'ag_i18n_quota_cache.json');
+            }
+        } catch (_e) {}
+        return path_1.default.join(process.resourcesPath || __dirname, 'ag_i18n_quota_cache.json');
+    }
+
+    function __agReadQuotaCache() {
+        try {
+            const p = __agGetQuotaCachePath();
+            if (fs.existsSync(p)) {
+                return JSON.parse(fs.readFileSync(p, 'utf-8'));
+            }
+        } catch (_e) {}
+        return null;
+    }
+
+    function __agWriteQuotaCache(data) {
+        try {
+            if (!data || typeof data !== 'object') return false;
+            const p = __agGetQuotaCachePath();
+            fs.writeFileSync(p, JSON.stringify(data), 'utf-8');
+            return true;
+        } catch (_e) {
+            return false;
+        }
+    }
+
     if (!global.__agI18nIpcRegistered && electron_1.ipcMain) {
         global.__agI18nIpcRegistered = true;
         electron_1.ipcMain.handle('__ag_i18n:get-font', () => {
@@ -456,6 +486,8 @@ function patchUtilsJs(code) {
             }
             return normalized;
         });
+        electron_1.ipcMain.handle('__ag_i18n:get-quota-cache', () => __agReadQuotaCache());
+        electron_1.ipcMain.handle('__ag_i18n:save-quota-cache', (_event, data) => __agWriteQuotaCache(data));
     }
 
     const __agInjectKoreanUi = (targetContents) => {
@@ -468,6 +500,7 @@ function patchUtilsJs(code) {
             const cfg = {
                 mode: payload.mode,
                 dict: payload.dict,
+                quotaCache: __agReadQuotaCache(),
             };
             const fullCode = 'window.__ag_i18n_config = ' + JSON.stringify(cfg) + ';\\n' + payload.script;
             targetContents.executeJavaScript(fullCode).catch((err) => {
@@ -524,6 +557,8 @@ try {
         electron_1.contextBridge.exposeInMainWorld('__agI18nBridge', {
             setLangMode: (mode) => electron_1.ipcRenderer.invoke('__ag_i18n:set-lang-mode', mode),
             getFontBytes: () => electron_1.ipcRenderer.invoke('__ag_i18n:get-font'),
+            getQuotaCache: () => electron_1.ipcRenderer.invoke('__ag_i18n:get-quota-cache'),
+            saveQuotaCache: (data) => electron_1.ipcRenderer.invoke('__ag_i18n:save-quota-cache', data),
         });
     }
 } catch (_e) {}

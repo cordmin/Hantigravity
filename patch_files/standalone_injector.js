@@ -612,27 +612,71 @@
     return { pct, resetAt };
   }
 
+  function parseCachedQuotaObj(parsed, now) {
+    if (!parsed || typeof parsed !== 'object' || !parsed.updatedAt) return null;
+    const age = now - parsed.updatedAt;
+    if (!Number.isFinite(age) || age < -300000 || age > 7 * 86400000) return null;
+    const dailyRaw = age < 6 * 3600000 ? sanitizeQuotaEntry(parsed.daily, now) : null;
+    let weeklyRaw = sanitizeQuotaEntry(parsed.weekly, now);
+    // Keep weekly cache while its reset window hasn't expired (or within 24h if no resetAt)
+    if (weeklyRaw && !weeklyRaw.resetAt && age > 24 * 3600000) {
+      weeklyRaw = null;
+    }
+    if (!dailyRaw && !weeklyRaw) return null;
+    return {
+      daily: dailyRaw,
+      weekly: weeklyRaw,
+      updatedAt: parsed.updatedAt,
+      source: parsed.source || null,
+    };
+  }
+
   function loadCachedQuota() {
+    const now = Date.now();
+    let best = null;
+    try {
+      const injected = window.__ag_i18n_config && window.__ag_i18n_config.quotaCache;
+      const fromInjected = parseCachedQuotaObj(injected, now);
+      if (fromInjected) best = fromInjected;
+    } catch (_e) {}
     try {
       const raw = localStorage.getItem(STORAGE_USAGE_KEY);
       if (raw) {
-        const parsed = JSON.parse(raw);
-        const now = Date.now();
-        if (parsed && parsed.updatedAt && now - parsed.updatedAt < 6 * 3600000) {
-          const daily = sanitizeQuotaEntry(parsed.daily, now);
-          const weekly = sanitizeQuotaEntry(parsed.weekly, now);
-          if (daily || weekly) {
-            return {
-              daily,
-              weekly,
-              updatedAt: parsed.updatedAt,
-              source: parsed.source || null,
-            };
-          }
+        const fromLs = parseCachedQuotaObj(JSON.parse(raw), now);
+        if (fromLs && (!best || fromLs.updatedAt > best.updatedAt)) {
+          best = fromLs;
         }
       }
     } catch (_e) {}
-    return { daily: null, weekly: null, updatedAt: 0, source: null };
+    return best || { daily: null, weekly: null, updatedAt: 0, source: null };
+  }
+
+  function hydrateQuotaFromBridgeAsync() {
+    if (!SHOW_USAGE_WIDGET) return;
+    try {
+      if (window.__agI18nBridge && typeof window.__agI18nBridge.getQuotaCache === 'function') {
+        window.__agI18nBridge
+          .getQuotaCache()
+          .then((cached) => {
+            const parsed = parseCachedQuotaObj(cached, Date.now());
+            if (!parsed) return;
+            const needDaily = !quotaState.daily && parsed.daily;
+            const needWeekly = !quotaState.weekly && parsed.weekly;
+            if (needDaily || needWeekly) {
+              quotaState = {
+                daily: quotaState.daily || parsed.daily,
+                weekly: quotaState.weekly || parsed.weekly,
+                updatedAt: Math.max(quotaState.updatedAt || 0, parsed.updatedAt || 0),
+                source: quotaState.source || parsed.source,
+              };
+              quotaListeners.forEach((fn) => {
+                try { fn(quotaState); } catch (_e) {}
+              });
+            }
+          })
+          .catch(() => {});
+      }
+    } catch (_e) {}
   }
 
   function mergeQuotaEntry(incoming, existing, allowClearReset, now) {
@@ -692,6 +736,11 @@
 
     try {
       localStorage.setItem(STORAGE_USAGE_KEY, JSON.stringify(quotaState));
+    } catch (_e) {}
+    try {
+      if (window.__agI18nBridge && typeof window.__agI18nBridge.saveQuotaCache === 'function') {
+        window.__agI18nBridge.saveQuotaCache(quotaState).catch(() => {});
+      }
     } catch (_e) {}
 
     if (!sameDaily || !sameWeekly) {
@@ -896,15 +945,29 @@
       const st = store.getState();
       if (!st || typeof st !== 'object') return false;
 
-      // 1. Primary source: latest fulfilled RTK Query modelQuotaApi.queries entry
-      const api = st.modelQuotaApi;
-      if (api && api.queries && typeof api.queries === 'object') {
-        const entries = Object.values(api.queries)
-          .filter((q) => q && q.data && (Array.isArray(q.data.groups) || Array.isArray(q.data.buckets)))
-          .sort((a, b) => (b.fulfilledTimeStamp || 0) - (a.fulfilledTimeStamp || 0));
+      // 1. Primary source: latest fulfilled RTK Query entry across modelQuotaApi or any query slice with groups/buckets
+      const queryEntries = [];
+      const sliceValues = Object.values(st);
+      for (let s = 0; s < sliceValues.length; s++) {
+        const sl = sliceValues[s];
+        if (!sl || typeof sl !== 'object') continue;
+        if (sl.queries && typeof sl.queries === 'object') {
+          const qs = Object.values(sl.queries);
+          for (let q = 0; q < qs.length; q++) {
+            const entry = qs[q];
+            if (entry && entry.data && (Array.isArray(entry.data.groups) || Array.isArray(entry.data.buckets))) {
+              queryEntries.push(entry);
+            }
+          }
+        } else if (Array.isArray(sl.groups) || Array.isArray(sl.buckets)) {
+          queryEntries.push({ data: sl, fulfilledTimeStamp: 1 });
+        }
+      }
 
-        for (let i = 0; i < entries.length; i++) {
-          const parsed = extractDailyWeeklyFromQuotaData(entries[i].data);
+      if (queryEntries.length > 0) {
+        queryEntries.sort((a, b) => (b.fulfilledTimeStamp || 0) - (a.fulfilledTimeStamp || 0));
+        for (let i = 0; i < queryEntries.length; i++) {
+          const parsed = extractDailyWeeklyFromQuotaData(queryEntries[i].data);
           if (parsed) {
             saveQuotaState(parsed.daily, parsed.weekly, 'redux-summary');
             return true;
@@ -913,27 +976,33 @@
       }
 
       // 2. Fallback (only when no summary quota exists): scan clientModelConfigs[].quotaInfo
-      const scanSlices = Object.values(st);
-      for (let i = 0; i < scanSlices.length; i++) {
-        const sl = scanSlices[i];
+      const now = Date.now();
+      for (let i = 0; i < sliceValues.length; i++) {
+        const sl = sliceValues[i];
         const configs =
           (sl && sl.cascadeModelConfigData && sl.cascadeModelConfigData.clientModelConfigs) ||
           (sl && sl.userStatus && sl.userStatus.cascadeModelConfigData && sl.userStatus.cascadeModelConfigData.clientModelConfigs);
         if (Array.isArray(configs) && configs.length > 0) {
           let daily = null;
+          let weekly = null;
           for (let j = 0; j < configs.length; j++) {
             const qi = configs[j] && configs[j].quotaInfo;
             if (!qi) continue;
             const frac = qi.remainingFraction ?? qi.remaining_fraction;
             if (typeof frac === 'number' && Number.isFinite(frac)) {
-              daily = pickTighter(daily, {
+              const entry = {
                 pct: Math.max(0, Math.min(100, Math.round(frac * 100))),
                 resetAt: parseTimestampMs(qi.resetTime || qi.reset_time),
-              });
+              };
+              if (entry.resetAt && entry.resetAt - now > 36 * 3600000) {
+                weekly = pickTighter(weekly, entry);
+              } else {
+                daily = pickTighter(daily, entry);
+              }
             }
           }
-          if (daily) {
-            saveQuotaState(daily, null, 'redux-models');
+          if (daily || weekly) {
+            saveQuotaState(daily, weekly, 'redux-models');
             return true;
           }
         }
@@ -1465,6 +1534,11 @@
         display: flex;
         flex-direction: column;
         gap: 7px;
+        cursor: pointer;
+        transition: background 0.14s ease;
+      }
+      .ag-w-usage:hover {
+        background: var(--ag-w-hover);
       }
       .ag-w-nav-row {
         display: flex;
@@ -2096,6 +2170,40 @@
         e.preventDefault();
         e.stopPropagation();
         window.__antigravity_set_lang_mode(currentMode === MODES.KOREAN ? MODES.OFF : MODES.KOREAN);
+        return;
+      }
+
+      const usageSec = target.closest('.ag-w-usage');
+      if (usageSec) {
+        e.preventDefault();
+        e.stopPropagation();
+        // Open Settings -> Model & Usage tab to refresh live daily + weekly quota on demand
+        const existingQuotaNav = Array.from(document.querySelectorAll('button, a, [role="button"], [role="tab"]')).find((btn) => {
+          if (btn.closest('#ag-sidebar-native-widget')) return false;
+          const t = (btn.textContent || '').trim();
+          return /^(?:Models?\s*&\s*Usage|View Usage|모델 및 사용량|사용량 보기)$/i.test(t);
+        });
+        if (existingQuotaNav) {
+          existingQuotaNav.click();
+          return;
+        }
+        if (cachedSettingsBtn && cachedSettingsBtn.isConnected) {
+          cachedSettingsBtn.click();
+          let tries = 0;
+          const tryClickUsageTab = () => {
+            tries++;
+            const nav = Array.from(document.querySelectorAll('[role="dialog"] button, [role="dialog"] a, [data-testid^="settings-nav-item-"]')).find((btn) => {
+              const t = (btn.textContent || '').trim();
+              return /^(?:Models?\s*&\s*Usage|Usage|모델 및 사용량|사용량)$/i.test(t);
+            });
+            if (nav) {
+              nav.click();
+            } else if (tries < 10) {
+              setTimeout(tryClickUsageTab, 80);
+            }
+          };
+          setTimeout(tryClickUsageTab, 80);
+        }
       }
     });
 
@@ -2402,6 +2510,7 @@
     }
 
     setTimeout(() => {
+      hydrateQuotaFromBridgeAsync();
       mountSidebarWidget();
       syncQuotaFromReduxStore();
     }, 250);
