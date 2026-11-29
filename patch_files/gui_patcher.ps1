@@ -12,7 +12,7 @@ try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 } catch {}
 
-$PatchAppVersion = "1.3.0"
+$PatchAppVersion = "1.3.1"
 $GitHubRepo      = "cordmin/Hantigravity"
 $ReleaseApiUrl   = "https://api.github.com/repos/$GitHubRepo/releases/latest"
 $script:IsPostUpdate = [bool]$PostUpdate
@@ -456,7 +456,6 @@ function Invoke-RestoreOriginal {
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
 
                 <!-- Header -->
@@ -505,20 +504,15 @@ function Invoke-RestoreOriginal {
                     </Border>
                 </Grid>
 
-                <!-- Dynamic Progress / Status Message (Hidden by default) -->
-                <Border x:Name="StatusBanner" Grid.Row="3" Background="#F1F5F9" CornerRadius="8" Padding="10,8" Margin="0,0,0,14" Visibility="Collapsed">
-                    <TextBlock x:Name="TxtStatus" Text="" FontSize="11.5" Foreground="#475569" TextWrapping="Wrap"/>
-                </Border>
-
                 <!-- Buttons -->
-                <Grid Grid.Row="4">
+                <Grid Grid.Row="3">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="1.35*"/>
                         <ColumnDefinition Width="10"/>
                         <ColumnDefinition Width="*"/>
                     </Grid.ColumnDefinitions>
                     <Button x:Name="BtnPatch" Grid.Column="0" Content="한글 패치 실행" Height="44" Style="{StaticResource PrimaryRoundedButton}"/>
-                    <Button x:Name="BtnRestore" Grid.Column="2" Content="원본 상태 복구" Height="44" Style="{StaticResource SecondaryRoundedButton}"/>
+                    <Button x:Name="BtnRestore" Grid.Column="2" Content="원본 상태 복원" Height="44" Style="{StaticResource SecondaryRoundedButton}"/>
                 </Grid>
             </Grid>
         </Grid>
@@ -540,8 +534,6 @@ $rbKorean      = $window.FindName("RbKorean")
 $rbEnglish     = $window.FindName("RbEnglish")
 $rbUsageOn     = $window.FindName("RbUsageOn")
 $rbUsageOff    = $window.FindName("RbUsageOff")
-$statusBanner  = $window.FindName("StatusBanner")
-$txtStatus     = $window.FindName("TxtStatus")
 $btnPatch      = $window.FindName("BtnPatch")
 $btnRestore    = $window.FindName("BtnRestore")
 
@@ -556,6 +548,288 @@ $titleBarArea.Add_MouseLeftButtonDown({
 })
 $btnMinimize.Add_Click({ $window.WindowState = [System.Windows.WindowState]::Minimized })
 $btnClose.Add_Click({ $window.Close() })
+
+function Show-CustomDialog {
+    param(
+        [string]$Title,
+        [string]$Message,
+        [ValidateSet("OK", "YesNo")]
+        [string]$Buttons = "OK",
+        [ValidateSet("Question", "Success", "Information", "Warning", "Error")]
+        [string]$Icon = "Information",
+        [string]$PrimaryText = "",
+        [string]$SecondaryText = ""
+    )
+
+    if ([string]::IsNullOrWhiteSpace($PrimaryText)) {
+        $PrimaryText = if ($Buttons -eq "YesNo") { "예" } else { "확인" }
+    }
+    if ([string]::IsNullOrWhiteSpace($SecondaryText)) {
+        $SecondaryText = "아니요"
+    }
+
+    $iconPathData = switch ($Icon) {
+        "Question" { "M9.09,9A3,3 0 0,1 12,6A3,3 0 0,1 15,9C15,10.5 13.5,11.2 12.6,11.9C12.2,12.2 12,12.6 12,13.5V14 M12,17.5V17.6" }
+        "Success"  { "M6,12.5L10.2,16.5L18,8.5" }
+        "Warning"  { "M12,7.5V13.5 M12,17V17.1" }
+        "Error"    { "M8,8L16,16 M16,8L8,16" }
+        default    { "M12,11V16.5 M12,7.5V7.6" }
+    }
+
+    [xml]$dlgXaml = @"
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Width="500" SizeToContent="Height"
+        WindowStartupLocation="CenterOwner"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        ResizeMode="NoResize"
+        ShowInTaskbar="False"
+        Background="Transparent"
+        FontFamily="Malgun Gothic, Segoe UI">
+    <Window.Resources>
+        <LinearGradientBrush x:Key="DlgGeminiGradient" StartPoint="0,0.5" EndPoint="1,0.5">
+            <GradientStop Color="#4285F4" Offset="0.0"/>
+            <GradientStop Color="#6E6BF5" Offset="0.52"/>
+            <GradientStop Color="#9B72CB" Offset="1.0"/>
+        </LinearGradientBrush>
+        <LinearGradientBrush x:Key="DlgGeminiGradientHover" StartPoint="0,0.5" EndPoint="1,0.5">
+            <GradientStop Color="#3367D6" Offset="0.0"/>
+            <GradientStop Color="#5B58E6" Offset="0.52"/>
+            <GradientStop Color="#865AB8" Offset="1.0"/>
+        </LinearGradientBrush>
+        <Style x:Key="DlgCloseButton" TargetType="Button">
+            <Setter Property="Width" Value="42"/>
+            <Setter Property="Height" Value="36"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="#334155"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="0,10,0,0">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#E81123"/>
+                                <Setter Property="Foreground" Value="#FFFFFF"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="DlgPrimaryButton" TargetType="Button">
+            <Setter Property="Background" Value="{StaticResource DlgGeminiGradient}"/>
+            <Setter Property="Foreground" Value="#FFFFFF"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="20,0"/>
+            <Setter Property="MinWidth" Value="92"/>
+            <Setter Property="Height" Value="38"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="10" Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource DlgGeminiGradientHover}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="DlgSecondaryButton" TargetType="Button">
+            <Setter Property="Background" Value="#FFFFFF"/>
+            <Setter Property="Foreground" Value="#334155"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="BorderBrush" Value="#CBD5E1"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="20,0"/>
+            <Setter Property="MinWidth" Value="92"/>
+            <Setter Property="Height" Value="38"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="10" Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#F1F5F9"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Border Margin="12" CornerRadius="10" BorderBrush="#CBD5E1" BorderThickness="1" Background="#F8FAFC" SnapsToDevicePixels="True">
+        <Border.Effect>
+            <DropShadowEffect BlurRadius="16" ShadowDepth="3" Opacity="0.22" Color="#0F172A"/>
+        </Border.Effect>
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="36"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+
+            <!-- Custom Title Bar -->
+            <Border x:Name="DlgTitleBar" Grid.Row="0" Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="0,0,0,1" CornerRadius="10,10,0,0">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="TxtDlgTitle" Grid.Column="0" FontSize="12" FontWeight="SemiBold" Foreground="#0F172A" VerticalAlignment="Center" Margin="14,0,8,0" TextTrimming="CharacterEllipsis"/>
+                    <Button x:Name="BtnDlgClose" Grid.Column="1" Content="&#x2715;" Style="{StaticResource DlgCloseButton}" ToolTip="닫기"/>
+                </Grid>
+            </Border>
+
+            <!-- Dialog Body -->
+            <Grid Grid.Row="1" Margin="18,16,18,18">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <!-- Message Card -->
+                <Border Grid.Row="0" Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="10" Padding="15,15" Margin="0,0,0,14">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Border x:Name="DlgIconBadge" Grid.Column="0" Width="38" Height="38" CornerRadius="19" BorderThickness="1" VerticalAlignment="Center" Margin="0,0,14,0">
+                            <Viewbox Width="23" Height="23" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <Canvas Width="24" Height="24">
+                                    <Path x:Name="DlgIconPath" Data="$iconPathData" StrokeThickness="2.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                                </Canvas>
+                            </Viewbox>
+                        </Border>
+                        <ScrollViewer Grid.Column="1" MaxHeight="240" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" VerticalAlignment="Center">
+                            <TextBlock x:Name="TxtDlgMessage" FontSize="13" Foreground="#1E293B" TextWrapping="Wrap" LineHeight="21" VerticalAlignment="Center"/>
+                        </ScrollViewer>
+                    </Grid>
+                </Border>
+
+                <!-- Action Buttons -->
+                <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button x:Name="BtnDlgPrimary" Style="{StaticResource DlgPrimaryButton}" IsDefault="True"/>
+                    <Button x:Name="BtnDlgSecondary" Style="{StaticResource DlgSecondaryButton}" Margin="8,0,0,0" Visibility="Collapsed"/>
+                </StackPanel>
+            </Grid>
+        </Grid>
+    </Border>
+</Window>
+"@
+
+    $dlgReader = New-Object System.Xml.XmlNodeReader $dlgXaml
+    $dlgWin    = [Windows.Markup.XamlReader]::Load($dlgReader)
+    $dlgWin.Title = $Title
+    if ($window -and $window.IsVisible) {
+        $dlgWin.Owner = $window
+    } else {
+        $dlgWin.WindowStartupLocation = [System.Windows.WindowStartupLocation]::CenterScreen
+    }
+
+    $dlgWin.FindName("TxtDlgTitle").Text   = $Title
+    $dlgWin.FindName("TxtDlgMessage").Text = $Message
+
+    $iconBadge = $dlgWin.FindName("DlgIconBadge")
+    $iconPath  = $dlgWin.FindName("DlgIconPath")
+    switch ($Icon) {
+        "Question" {
+            $iconBadge.Background  = $brushConv.ConvertFromString("#EEF2FF")
+            $iconBadge.BorderBrush = $brushConv.ConvertFromString("#C7D2FE")
+            $iconPath.Stroke       = $brushConv.ConvertFromString("#4F46E5")
+        }
+        "Success" {
+            $iconBadge.Background      = $dlgWin.FindResource("DlgGeminiGradient")
+            $iconBadge.BorderThickness = [System.Windows.Thickness]::new(0)
+            $iconPath.Stroke           = $brushConv.ConvertFromString("#FFFFFF")
+        }
+        "Warning" {
+            $iconBadge.Background  = $brushConv.ConvertFromString("#FEF3C7")
+            $iconBadge.BorderBrush = $brushConv.ConvertFromString("#FDE68A")
+            $iconPath.Stroke       = $brushConv.ConvertFromString("#B45309")
+        }
+        "Error" {
+            $iconBadge.Background  = $brushConv.ConvertFromString("#FEE2E2")
+            $iconBadge.BorderBrush = $brushConv.ConvertFromString("#FECACA")
+            $iconPath.Stroke       = $brushConv.ConvertFromString("#B91C1C")
+        }
+        default {
+            $iconBadge.Background  = $brushConv.ConvertFromString("#EFF6FF")
+            $iconBadge.BorderBrush = $brushConv.ConvertFromString("#BFDBFE")
+            $iconPath.Stroke       = $brushConv.ConvertFromString("#2563EB")
+        }
+    }
+
+    $btnPrimary   = $dlgWin.FindName("BtnDlgPrimary")
+    $btnSecondary = $dlgWin.FindName("BtnDlgSecondary")
+    $btnCloseTop  = $dlgWin.FindName("BtnDlgClose")
+
+    $btnPrimary.Content = $PrimaryText
+    $result = @{ Accepted = $false }
+
+    if ($Buttons -eq "YesNo") {
+        $btnSecondary.Content    = $SecondaryText
+        $btnSecondary.Visibility = [System.Windows.Visibility]::Visible
+        $btnSecondary.IsCancel   = $true
+        $btnSecondary.Add_Click({
+            $result.Accepted = $false
+            $dlgWin.Close()
+        })
+    } else {
+        $btnPrimary.IsCancel = $true
+    }
+
+    $btnPrimary.Add_Click({
+        $result.Accepted = $true
+        $dlgWin.Close()
+    })
+    $btnCloseTop.Add_Click({
+        $result.Accepted = $false
+        $dlgWin.Close()
+    })
+    $dlgWin.FindName("DlgTitleBar").Add_MouseLeftButtonDown({
+        param($s, $e)
+        if ($e.LeftButton -eq [System.Windows.Input.MouseButtonState]::Pressed) {
+            try { $dlgWin.DragMove() } catch {}
+        }
+    })
+    $dlgWin.Add_PreviewKeyDown({
+        param($s, $e)
+        if ($e.Key -eq [System.Windows.Input.Key]::Escape) {
+            $result.Accepted = $false
+            $dlgWin.Close()
+            $e.Handled = $true
+        } elseif ($Buttons -eq "YesNo" -and $e.Key -eq [System.Windows.Input.Key]::Y) {
+            $result.Accepted = $true
+            $dlgWin.Close()
+            $e.Handled = $true
+        } elseif ($Buttons -eq "YesNo" -and $e.Key -eq [System.Windows.Input.Key]::N) {
+            $result.Accepted = $false
+            $dlgWin.Close()
+            $e.Handled = $true
+        }
+    })
+
+    $dlgWin.ShowDialog() | Out-Null
+    return [bool]$result.Accepted
+}
 
 function Show-LicensesDialog {
     $licenseText = ""
@@ -643,17 +917,6 @@ function Show-LicensesDialog {
 }
 
 $btnLicenses.Add_Click({ Show-LicensesDialog })
-
-function Set-TransientStatus {
-    param([string]$Message)
-    if ([string]::IsNullOrWhiteSpace($Message)) {
-        $txtStatus.Text = ""
-        $statusBanner.Visibility = [System.Windows.Visibility]::Collapsed
-    } else {
-        $txtStatus.Text = $Message
-        $statusBanner.Visibility = [System.Windows.Visibility]::Visible
-    }
-}
 
 function Set-BadgeState {
     param(
@@ -846,7 +1109,6 @@ $window.Add_Closed({
 $btnPatch.Add_Click({
     $btnPatch.IsEnabled = $false
     $btnRestore.IsEnabled = $false
-    Set-TransientStatus "Antigravity 종료 및 한글 패치 v$PatchAppVersion을 적용하는 중입니다..."
     $window.Dispatcher.Invoke([action]{}, [System.Windows.Threading.DispatcherPriority]::Background)
 
     $mode = if ($rbEnglish.IsChecked) { "off" } else { "korean" }
@@ -856,37 +1118,33 @@ $btnPatch.Add_Click({
     if ($res.Success) {
         $script:IsPostUpdate = $false
         Update-UiStatus
-        Set-TransientStatus ""
     } else {
         Update-UiStatus
-        Set-TransientStatus "패치 적용에 실패했습니다."
-        [System.Windows.MessageBox]::Show($res.Message, "오류", [System.Windows.MessageBoxButton]::OK, [System.Windows.MessageBoxImage]::Error) | Out-Null
+        Show-CustomDialog -Title "오류" -Message $res.Message -Buttons "OK" -Icon "Error" | Out-Null
     }
 })
 
 $btnRestore.Add_Click({
-    $confirm = [System.Windows.MessageBox]::Show(
-        "한글 패치를 제거하고 영문 원본 상태로 복구하시겠습니까?`n(실행 중인 Antigravity는 종료됩니다.)",
-        "원본 상태 복구 확인",
-        [System.Windows.MessageBoxButton]::YesNo,
-        [System.Windows.MessageBoxImage]::Question
-    )
-    if ($confirm -ne [System.Windows.MessageBoxResult]::Yes) { return }
+    $confirmed = Show-CustomDialog `
+        -Title "원본 상태 복원 확인" `
+        -Message "한글 패치를 제거하고 영문 원본 상태로 복원하시겠습니까?`n(실행 중인 Antigravity는 종료됩니다.)" `
+        -Buttons "YesNo" `
+        -Icon "Question" `
+        -PrimaryText "예" `
+        -SecondaryText "아니요"
+    if (-not $confirmed) { return }
 
     $btnPatch.IsEnabled = $false
     $btnRestore.IsEnabled = $false
-    Set-TransientStatus "영문 원본 상태로 복구하는 중입니다..."
     $window.Dispatcher.Invoke([action]{}, [System.Windows.Threading.DispatcherPriority]::Background)
 
     $res = Invoke-RestoreOriginal
     Update-UiStatus
 
     if ($res.Success) {
-        Set-TransientStatus ""
-        [System.Windows.MessageBox]::Show($res.Message, "복구 완료", [System.Windows.MessageBoxButton]::OK, [System.Windows.MessageBoxImage]::Information) | Out-Null
+        Show-CustomDialog -Title "복원 완료" -Message $res.Message -Buttons "OK" -Icon "Success" | Out-Null
     } else {
-        Set-TransientStatus "복구할 백업이 없습니다."
-        [System.Windows.MessageBox]::Show($res.Message, "안내", [System.Windows.MessageBoxButton]::OK, [System.Windows.MessageBoxImage]::Warning) | Out-Null
+        Show-CustomDialog -Title "안내" -Message $res.Message -Buttons "OK" -Icon "Warning" | Out-Null
     }
 })
 

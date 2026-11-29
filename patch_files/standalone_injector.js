@@ -599,6 +599,7 @@
 
   // ---------------------------------------------------------------------------
   // 5. Daily & Weekly Quota Reader (Redux Store Read-Only + Official Panel Only)
+  //    Supports per-model / per-group automatic switching when active model changes.
   //    Zero window.fetch interception, Zero opening Settings, Zero body scraping!
   // ---------------------------------------------------------------------------
   const QUOTA_SOURCE_PRIORITY = {
@@ -607,10 +608,58 @@
     'redux-summary': 3,
   };
 
+  const MODEL_NAME_REGEX = /(?:gemini|claude|gpt|opus|sonnet|haiku|deepseek|grok|llama|qwen|mistral|\bo[134](?:-mini|-pro)?\b)/i;
+
   let quotaState = loadCachedQuota();
   let reduxStoreRef = null;
   let reduxUnsub = null;
+  let lastActiveModelSig = '';
   const quotaListeners = new Set();
+
+  function detectModelFamily(text) {
+    if (!text) return null;
+    const s = String(text).toLowerCase();
+    if (/claude|sonnet|opus|haiku/.test(s)) return 'claude';
+    if (/\bgpt\b|gpt-|openai|chatgpt|\bo1\b|\bo3\b|\bo4\b|codex/.test(s)) return 'gpt';
+    if (/gemini|neon/.test(s)) return 'gemini';
+    if (/deepseek/.test(s)) return 'deepseek';
+    if (/grok/.test(s)) return 'grok';
+    if (/llama/.test(s)) return 'llama';
+    if (/qwen/.test(s)) return 'qwen';
+    if (/mistral/.test(s)) return 'mistral';
+    return null;
+  }
+
+  function extractModelTokens(text) {
+    if (!text) return [];
+    const cleaned = String(text)
+      .toLowerCase()
+      .replace(/[()[\]{},/|]+/g, ' ')
+      .replace(/[^a-z0-9.\-+_\s]/g, ' ');
+    const stop = new Set(['model', 'models', 'limit', 'quota', 'usage', 'low', 'medium', 'high', 'default', 'preview', 'new', 'beta', 'thinking']);
+    return cleaned
+      .split(/\s+/)
+      .filter((t) => t.length >= 2 && !stop.has(t));
+  }
+
+  function formatShortModelBadge(rawLabel) {
+    if (!rawLabel) return '';
+    let s = String(rawLabel)
+      .replace(/\s*\([^)]*\)\s*/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!s) return '';
+    // Keep concise readable name for sidebar header badge
+    if (s.length > 18) {
+      const parts = s.split(/\s+/);
+      if (parts.length >= 2) {
+        const two = parts.slice(0, 2).join(' ');
+        if (two.length <= 18) return two;
+      }
+      return s.slice(0, 17).trim() + '…';
+    }
+    return s;
+  }
 
   function sanitizeQuotaEntry(entry, now) {
     if (!entry || typeof entry.pct !== 'number' || !Number.isFinite(entry.pct)) return null;
@@ -620,6 +669,28 @@
       resetAt = null;
     }
     return { pct, resetAt };
+  }
+
+  function sanitizeQuotaGroup(g, now, age) {
+    if (!g || typeof g !== 'object') return null;
+    const dailyRaw = age < 6 * 3600000 ? sanitizeQuotaEntry(g.daily, now) : null;
+    let weeklyRaw = sanitizeQuotaEntry(g.weekly, now);
+    if (weeklyRaw && !weeklyRaw.resetAt && age > 24 * 3600000) {
+      weeklyRaw = null;
+    }
+    if (!dailyRaw && !weeklyRaw) return null;
+    const label = typeof g.label === 'string' ? g.label.trim() : '';
+    const key = typeof g.key === 'string' && g.key ? g.key : (label ? label.toLowerCase() : 'default');
+    const modelIds = Array.isArray(g.modelIds)
+      ? g.modelIds.filter((x) => typeof x === 'string' && x.trim()).slice(0, 40)
+      : [];
+    return {
+      key,
+      label,
+      modelIds,
+      daily: dailyRaw,
+      weekly: weeklyRaw,
+    };
   }
 
   function parseCachedQuotaObj(parsed, now) {
@@ -632,10 +703,16 @@
     if (weeklyRaw && !weeklyRaw.resetAt && age > 24 * 3600000) {
       weeklyRaw = null;
     }
-    if (!dailyRaw && !weeklyRaw) return null;
+    const groups = Array.isArray(parsed.groups)
+      ? parsed.groups.map((g) => sanitizeQuotaGroup(g, now, age)).filter(Boolean)
+      : [];
+    if (!dailyRaw && !weeklyRaw && groups.length === 0) return null;
     return {
       daily: dailyRaw,
       weekly: weeklyRaw,
+      groups,
+      activeGroupKey: typeof parsed.activeGroupKey === 'string' ? parsed.activeGroupKey : null,
+      activeModelLabel: typeof parsed.activeModelLabel === 'string' ? parsed.activeModelLabel : null,
       updatedAt: parsed.updatedAt,
       source: parsed.source || null,
     };
@@ -658,7 +735,15 @@
         }
       }
     } catch (_e) {}
-    return best || { daily: null, weekly: null, updatedAt: 0, source: null };
+    return best || {
+      daily: null,
+      weekly: null,
+      groups: [],
+      activeGroupKey: null,
+      activeModelLabel: null,
+      updatedAt: 0,
+      source: null,
+    };
   }
 
   function hydrateQuotaFromBridgeAsync() {
@@ -672,16 +757,25 @@
             if (!parsed) return;
             const needDaily = !quotaState.daily && parsed.daily;
             const needWeekly = !quotaState.weekly && parsed.weekly;
-            if (needDaily || needWeekly) {
+            const needGroups = (!quotaState.groups || quotaState.groups.length === 0) && parsed.groups && parsed.groups.length > 0;
+            if (needDaily || needWeekly || needGroups) {
+              const nextGroups = (quotaState.groups && quotaState.groups.length > 0) ? quotaState.groups : parsed.groups;
               quotaState = {
                 daily: quotaState.daily || parsed.daily,
                 weekly: quotaState.weekly || parsed.weekly,
+                groups: nextGroups || [],
+                activeGroupKey: quotaState.activeGroupKey || parsed.activeGroupKey || null,
+                activeModelLabel: quotaState.activeModelLabel || parsed.activeModelLabel || null,
                 updatedAt: Math.max(quotaState.updatedAt || 0, parsed.updatedAt || 0),
                 source: quotaState.source || parsed.source,
               };
-              quotaListeners.forEach((fn) => {
-                try { fn(quotaState); } catch (_e) {}
-              });
+              if (quotaState.groups.length > 0) {
+                recomputeActiveQuotaForCurrentModel(reduxStoreRef, true);
+              } else {
+                quotaListeners.forEach((fn) => {
+                  try { fn(quotaState); } catch (_e) {}
+                });
+              }
             }
           })
           .catch(() => {});
@@ -714,8 +808,441 @@
     return Math.abs(a.resetAt - b.resetAt) < 60000;
   }
 
-  function saveQuotaState(daily, weekly, source) {
-    if (!daily && !weekly) return;
+  function mergeQuotaGroups(incomingGroups, existingGroups, allowClearReset, now) {
+    if (!Array.isArray(incomingGroups) || incomingGroups.length === 0) {
+      return Array.isArray(existingGroups) ? existingGroups : [];
+    }
+    const existingByKey = new Map();
+    if (Array.isArray(existingGroups)) {
+      for (let i = 0; i < existingGroups.length; i++) {
+        const eg = existingGroups[i];
+        if (eg && eg.key) existingByKey.set(eg.key, eg);
+      }
+    }
+    const merged = [];
+    for (let i = 0; i < incomingGroups.length; i++) {
+      const g = incomingGroups[i];
+      if (!g) continue;
+      const prev = existingByKey.get(g.key) || null;
+      const daily = mergeQuotaEntry(g.daily, prev ? prev.daily : null, allowClearReset, now);
+      const weekly = mergeQuotaEntry(g.weekly, prev ? prev.weekly : null, allowClearReset, now);
+      if (!daily && !weekly) continue;
+      const idSet = new Set();
+      if (prev && Array.isArray(prev.modelIds)) prev.modelIds.forEach((id) => idSet.add(id));
+      if (Array.isArray(g.modelIds)) g.modelIds.forEach((id) => idSet.add(id));
+      merged.push({
+        key: g.key || (g.label ? g.label.toLowerCase() : 'group-' + i),
+        label: g.label || (prev && prev.label) || '',
+        modelIds: Array.from(idSet).slice(0, 40),
+        daily,
+        weekly,
+      });
+    }
+    return merged;
+  }
+
+  function aggregateTightestAcrossGroups(groups) {
+    let daily = null;
+    let weekly = null;
+    if (!Array.isArray(groups)) return { daily: null, weekly: null };
+    for (let i = 0; i < groups.length; i++) {
+      const g = groups[i];
+      if (!g) continue;
+      if (g.daily) daily = pickTighter(daily, g.daily);
+      if (g.weekly) weekly = pickTighter(weekly, g.weekly);
+    }
+    return { daily, weekly };
+  }
+
+  function collectModelLabelMapFromState(st) {
+    const map = new Map();
+    if (!st || typeof st !== 'object') return map;
+    const sliceValues = Object.values(st);
+    for (let i = 0; i < sliceValues.length; i++) {
+      const sl = sliceValues[i];
+      const configs =
+        (sl && sl.cascadeModelConfigData && sl.cascadeModelConfigData.clientModelConfigs) ||
+        (sl && sl.userStatus && sl.userStatus.cascadeModelConfigData && sl.userStatus.cascadeModelConfigData.clientModelConfigs);
+      if (!Array.isArray(configs)) continue;
+      for (let j = 0; j < configs.length; j++) {
+        const c = configs[j];
+        if (!c || typeof c !== 'object') continue;
+        const label = c.label || c.displayName || c.display_name || c.name || '';
+        const ids = [
+          c.modelOrAlias && c.modelOrAlias.model,
+          c.modelOrAlias && c.modelOrAlias.alias,
+          c.model,
+          c.modelId,
+          c.model_id,
+          c.id,
+        ].filter((v) => v !== undefined && v !== null && String(v).trim() !== '');
+        if (label) {
+          for (let k = 0; k < ids.length; k++) {
+            map.set(String(ids[k]), String(label));
+          }
+        }
+      }
+    }
+    return map;
+  }
+
+  function extractModelStringFromValue(val) {
+    if (val === null || val === undefined) return null;
+    if (typeof val === 'string') {
+      const t = val.trim();
+      return t && t.length <= 120 ? t : null;
+    }
+    if (typeof val === 'number' && Number.isFinite(val)) {
+      return String(val);
+    }
+    if (typeof val === 'object') {
+      const cand =
+        val.model ||
+        val.alias ||
+        val.modelId ||
+        val.model_id ||
+        val.id ||
+        val.label ||
+        val.displayName ||
+        val.display_name ||
+        val.name ||
+        val.value;
+      if (typeof cand === 'string' && cand.trim()) return cand.trim();
+      if (typeof cand === 'number' && Number.isFinite(cand)) return String(cand);
+    }
+    return null;
+  }
+
+  function detectActiveModelFromRedux(store) {
+    if (!store || typeof store.getState !== 'function') return null;
+    try {
+      const st = store.getState();
+      if (!st || typeof st !== 'object') return null;
+      const labelMap = collectModelLabelMapFromState(st);
+      const TARGET_KEYS = [
+        'selectedModel',
+        'activeModel',
+        'currentModel',
+        'requestedModel',
+        'modelSelection',
+        'selectedModelId',
+        'activeModelId',
+        'cascadeModel',
+        'modelOrAlias',
+        'defaultModel',
+      ];
+      const visited = new Set();
+      let bestRawId = null;
+      let bestLabel = null;
+
+      function scan(obj, depth) {
+        if (!obj || typeof obj !== 'object' || depth > 3 || visited.has(obj)) return;
+        visited.add(obj);
+        if (Array.isArray(obj)) return;
+        for (let k = 0; k < TARGET_KEYS.length; k++) {
+          const key = TARGET_KEYS[k];
+          if (Object.prototype.hasOwnProperty.call(obj, key) && obj[key]) {
+            const v = obj[key];
+            const raw = extractModelStringFromValue(v);
+            if (!raw) continue;
+            const mapped = labelMap.get(raw) || null;
+            const objLabel =
+              v && typeof v === 'object'
+                ? v.label || v.displayName || v.display_name || v.name || null
+                : null;
+            const resolvedLabel = mapped || objLabel || (MODEL_NAME_REGEX.test(raw) ? raw : null);
+            if (resolvedLabel) {
+              bestRawId = raw;
+              bestLabel = String(resolvedLabel);
+              return;
+            }
+            if (!bestRawId) bestRawId = raw;
+          }
+        }
+        const keys = Object.keys(obj);
+        for (let i = 0; i < keys.length && i < 50; i++) {
+          const k = keys[i];
+          if (k === 'queries' || k === 'mutations' || k === 'subscriptions' || k === 'clientModelConfigs') continue;
+          const child = obj[k];
+          if (child && typeof child === 'object' && !Array.isArray(child)) {
+            scan(child, depth + 1);
+            if (bestLabel) return;
+          }
+        }
+      }
+
+      scan(st, 0);
+      if (!bestRawId && !bestLabel) return null;
+      const displayName = bestLabel || bestRawId || '';
+      return {
+        rawId: bestRawId || displayName,
+        displayName,
+        family: detectModelFamily(displayName) || detectModelFamily(bestRawId),
+        source: 'redux',
+      };
+    } catch (_e) {
+      return null;
+    }
+  }
+
+  function detectActiveModelFromDom() {
+    if (!document.body) return null;
+    try {
+      const candidates = document.querySelectorAll(
+        'button, [role="button"], [role="combobox"], [aria-haspopup="listbox"], [aria-haspopup="menu"]'
+      );
+      let bestText = null;
+      let bestScore = 0;
+      const vh = window.innerHeight || 800;
+
+      for (let i = 0; i < candidates.length; i++) {
+        const el = candidates[i];
+        if (!el || el.offsetParent === null) continue;
+        if (
+          el.closest(
+            '#ag-sidebar-native-widget, [data-testid="model-quota-panel"], [role="menu"], [role="listbox"], [role="option"], [role="menuitem"], nav, aside'
+          )
+        ) {
+          continue;
+        }
+        const txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
+        if (!txt || txt.length < 3 || txt.length > 52) continue;
+        if (!MODEL_NAME_REGEX.test(txt)) continue;
+
+        let score = 10;
+        const meta = [
+          el.getAttribute('data-testid') || '',
+          el.getAttribute('aria-label') || '',
+          el.getAttribute('title') || '',
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (/model|모델/.test(meta)) score += 50;
+        if (el.hasAttribute('aria-haspopup') || el.getAttribute('role') === 'combobox') score += 25;
+
+        const rect = el.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) continue;
+        if (rect.top > vh * 0.45) score += 35;
+
+        // Strong signal: button lives inside or next to the chat composer (textarea / contenteditable)
+        let p = el.parentElement;
+        for (let step = 0; step < 5 && p && p !== document.body; step++) {
+          if (p.querySelector('textarea, [contenteditable="true"]')) {
+            score += 45;
+            break;
+          }
+          p = p.parentElement;
+        }
+
+        if (txt.length <= 36) score += 10;
+
+        if (score > bestScore) {
+          bestScore = score;
+          bestText = txt;
+        }
+      }
+
+      if (bestText && bestScore >= 40) {
+        return {
+          rawId: bestText,
+          displayName: bestText,
+          family: detectModelFamily(bestText),
+          source: 'dom',
+          score: bestScore,
+        };
+      }
+    } catch (_e) {}
+    return null;
+  }
+
+  function detectActiveModel(store) {
+    const domModel = detectActiveModelFromDom();
+    const reduxModel = detectActiveModelFromRedux(store || reduxStoreRef);
+
+    if (domModel && reduxModel) {
+      // Prefer the visible composer DOM selector (always tracks current active conversation),
+      // while attaching Redux rawId if both belong to the same model family.
+      const sameFamily = !domModel.family || !reduxModel.family || domModel.family === reduxModel.family;
+      return {
+        rawId: sameFamily ? reduxModel.rawId : domModel.rawId,
+        displayName: domModel.displayName,
+        family: domModel.family || reduxModel.family,
+      };
+    }
+    return domModel || reduxModel || null;
+  }
+
+  function scoreGroupMatch(group, activeModel) {
+    if (!group || !activeModel) return 0;
+    const rawIdLower = (activeModel.rawId || '').toLowerCase();
+    const displayLower = (activeModel.displayName || '').toLowerCase();
+    const activeFamily = activeModel.family || detectModelFamily(displayLower) || detectModelFamily(rawIdLower);
+
+    const groupLabelLower = (group.label || '').toLowerCase();
+    const groupIdsLower = Array.isArray(group.modelIds) ? group.modelIds.map((x) => String(x).toLowerCase()) : [];
+    const groupSearch = [group.key || '', groupLabelLower, ...groupIdsLower].join(' ');
+    const groupFamily = detectModelFamily(groupSearch);
+
+    let score = 0;
+
+    // 1. Exact ID / model name match inside group.modelIds
+    for (let i = 0; i < groupIdsLower.length; i++) {
+      const gid = groupIdsLower[i];
+      if (!gid) continue;
+      if (rawIdLower && gid === rawIdLower) {
+        score += 120;
+        break;
+      }
+      if (displayLower && (gid === displayLower || gid.includes(displayLower) || displayLower.includes(gid))) {
+        score += 90;
+        break;
+      }
+    }
+
+    // 2. Direct label containment
+    if (groupLabelLower && displayLower) {
+      if (groupLabelLower === displayLower) score += 100;
+      else if (displayLower.includes(groupLabelLower) || groupLabelLower.includes(displayLower)) score += 70;
+    }
+
+    // 3. Family match / mismatch
+    if (activeFamily && groupFamily) {
+      if (activeFamily === groupFamily) {
+        score += 50;
+      } else {
+        // Group explicitly mentions multiple families (e.g. "Claude / GPT")? Check substring directly
+        if (groupSearch.includes(activeFamily)) {
+          score += 50;
+        } else {
+          return -100;
+        }
+      }
+    } else if (activeFamily && groupSearch.includes(activeFamily)) {
+      score += 50;
+    }
+
+    // 4. Token overlap (pro vs flash vs neon vs opus vs sonnet vs oss, version numbers)
+    const activeTokens = extractModelTokens(displayLower);
+    const groupTokens = new Set(extractModelTokens(groupSearch));
+    for (let i = 0; i < activeTokens.length; i++) {
+      if (groupTokens.has(activeTokens[i])) {
+        score += 20;
+      }
+    }
+
+    // 5. Penalize conflicting sub-tier within the same family (e.g. Flash active vs Pro-only group)
+    if (activeFamily === 'gemini') {
+      const activeIsFlash = /\bflash\b/.test(displayLower);
+      const activeIsPro = /\bpro\b/.test(displayLower);
+      const groupHasFlash = /\bflash\b/.test(groupSearch);
+      const groupHasPro = /\bpro\b/.test(groupSearch);
+      if (activeIsFlash && groupHasPro && !groupHasFlash) score -= 35;
+      if (activeIsPro && groupHasFlash && !groupHasPro) score -= 35;
+    } else if (activeFamily === 'claude') {
+      const activeIsOpus = /\bopus\b/.test(displayLower);
+      const activeIsSonnet = /\bsonnet\b/.test(displayLower);
+      const groupHasOpus = /\bopus\b/.test(groupSearch);
+      const groupHasSonnet = /\bsonnet\b/.test(groupSearch);
+      if (activeIsOpus && groupHasSonnet && !groupHasOpus) score -= 25;
+      if (activeIsSonnet && groupHasOpus && !groupHasSonnet) score -= 25;
+    }
+
+    return score;
+  }
+
+  function resolveActiveQuotaFromGroups(groups, activeModel) {
+    if (!Array.isArray(groups) || groups.length === 0) return null;
+
+    if (activeModel && groups.length > 0) {
+      let bestGroup = null;
+      let bestScore = 0;
+      for (let i = 0; i < groups.length; i++) {
+        const sc = scoreGroupMatch(groups[i], activeModel);
+        if (sc > bestScore) {
+          bestScore = sc;
+          bestGroup = groups[i];
+        }
+      }
+      if (bestGroup && bestScore > 0) {
+        const badgeSource = activeModel.displayName || bestGroup.label || '';
+        return {
+          daily: bestGroup.daily || null,
+          weekly: bestGroup.weekly || null,
+          activeGroupKey: bestGroup.key || null,
+          activeModelLabel: groups.length > 1 || badgeSource ? formatShortModelBadge(badgeSource) : null,
+        };
+      }
+    }
+
+    // Fallback when no active model is detected or no group matches
+    const agg = aggregateTightestAcrossGroups(groups);
+    return {
+      daily: agg.daily,
+      weekly: agg.weekly,
+      activeGroupKey: null,
+      activeModelLabel: activeModel && activeModel.displayName ? formatShortModelBadge(activeModel.displayName) : null,
+    };
+  }
+
+  function persistQuotaState(stateObj) {
+    try {
+      localStorage.setItem(STORAGE_USAGE_KEY, JSON.stringify(stateObj));
+    } catch (_e) {}
+    try {
+      if (window.__agI18nBridge && typeof window.__agI18nBridge.saveQuotaCache === 'function') {
+        window.__agI18nBridge.saveQuotaCache(stateObj).catch(() => {});
+      }
+    } catch (_e) {}
+  }
+
+  function recomputeActiveQuotaForCurrentModel(store, forceNotify) {
+    if (!SHOW_USAGE_WIDGET) return false;
+    const activeModel = detectActiveModel(store || reduxStoreRef);
+    const sig = activeModel ? `${activeModel.rawId || ''}|${activeModel.displayName || ''}` : '';
+    if (!forceNotify && sig === lastActiveModelSig) return false;
+    lastActiveModelSig = sig;
+
+    if (!quotaState.groups || quotaState.groups.length === 0) {
+      const nextLabel = activeModel && activeModel.displayName ? formatShortModelBadge(activeModel.displayName) : quotaState.activeModelLabel;
+      if (nextLabel !== quotaState.activeModelLabel) {
+        quotaState = { ...quotaState, activeModelLabel: nextLabel || null };
+        quotaListeners.forEach((fn) => {
+          try { fn(quotaState); } catch (_e) {}
+        });
+        return true;
+      }
+      return false;
+    }
+
+    const resolved = resolveActiveQuotaFromGroups(quotaState.groups, activeModel);
+    if (!resolved) return false;
+
+    const sameDaily = isQuotaEntryEquivalent(resolved.daily, quotaState.daily);
+    const sameWeekly = isQuotaEntryEquivalent(resolved.weekly, quotaState.weekly);
+    const sameLabel = (resolved.activeModelLabel || null) === (quotaState.activeModelLabel || null);
+    const sameKey = (resolved.activeGroupKey || null) === (quotaState.activeGroupKey || null);
+
+    if (sameDaily && sameWeekly && sameLabel && sameKey && !forceNotify) {
+      return false;
+    }
+
+    quotaState = {
+      ...quotaState,
+      daily: resolved.daily,
+      weekly: resolved.weekly,
+      activeGroupKey: resolved.activeGroupKey,
+      activeModelLabel: resolved.activeModelLabel,
+    };
+    persistQuotaState(quotaState);
+    quotaListeners.forEach((fn) => {
+      try { fn(quotaState); } catch (_e) {}
+    });
+    return true;
+  }
+
+  function saveQuotaState(daily, weekly, source, groups) {
+    const hasGroups = Array.isArray(groups) && groups.length > 0;
+    if (!daily && !weekly && !hasGroups) return;
     const now = Date.now();
     const incomingPriority = QUOTA_SOURCE_PRIORITY[source] || 0;
     const currentPriority = QUOTA_SOURCE_PRIORITY[quotaState.source] || 0;
@@ -731,29 +1258,51 @@
     }
 
     const allowClearReset = source === 'redux-summary';
-    const nextDaily = mergeQuotaEntry(daily, quotaState.daily, allowClearReset, now);
-    const nextWeekly = mergeQuotaEntry(weekly, quotaState.weekly, allowClearReset, now);
+    const nextGroups = hasGroups
+      ? mergeQuotaGroups(groups, quotaState.groups, allowClearReset, now)
+      : (quotaState.groups || []);
+
+    const activeModel = detectActiveModel(reduxStoreRef);
+    if (activeModel) {
+      lastActiveModelSig = `${activeModel.rawId || ''}|${activeModel.displayName || ''}`;
+    }
+
+    let nextDaily;
+    let nextWeekly;
+    let nextGroupKey = quotaState.activeGroupKey || null;
+    let nextModelLabel = quotaState.activeModelLabel || null;
+
+    if (nextGroups.length > 0) {
+      const resolved = resolveActiveQuotaFromGroups(nextGroups, activeModel);
+      nextDaily = resolved ? resolved.daily : mergeQuotaEntry(daily, quotaState.daily, allowClearReset, now);
+      nextWeekly = resolved ? resolved.weekly : mergeQuotaEntry(weekly, quotaState.weekly, allowClearReset, now);
+      nextGroupKey = resolved ? resolved.activeGroupKey : null;
+      nextModelLabel = resolved ? resolved.activeModelLabel : null;
+    } else {
+      nextDaily = mergeQuotaEntry(daily, quotaState.daily, allowClearReset, now);
+      nextWeekly = mergeQuotaEntry(weekly, quotaState.weekly, allowClearReset, now);
+      if (activeModel && activeModel.displayName) {
+        nextModelLabel = formatShortModelBadge(activeModel.displayName);
+      }
+    }
 
     const sameDaily = isQuotaEntryEquivalent(nextDaily, quotaState.daily);
     const sameWeekly = isQuotaEntryEquivalent(nextWeekly, quotaState.weekly);
+    const sameLabel = (nextModelLabel || null) === (quotaState.activeModelLabel || null);
 
     quotaState = {
       daily: nextDaily,
       weekly: nextWeekly,
+      groups: nextGroups,
+      activeGroupKey: nextGroupKey,
+      activeModelLabel: nextModelLabel,
       updatedAt: now,
       source: source || quotaState.source,
     };
 
-    try {
-      localStorage.setItem(STORAGE_USAGE_KEY, JSON.stringify(quotaState));
-    } catch (_e) {}
-    try {
-      if (window.__agI18nBridge && typeof window.__agI18nBridge.saveQuotaCache === 'function') {
-        window.__agI18nBridge.saveQuotaCache(quotaState).catch(() => {});
-      }
-    } catch (_e) {}
+    persistQuotaState(quotaState);
 
-    if (!sameDaily || !sameWeekly) {
+    if (!sameDaily || !sameWeekly || !sameLabel) {
       quotaListeners.forEach((fn) => {
         try { fn(quotaState); } catch (_e) {}
       });
@@ -825,32 +1374,46 @@
     return cur;
   }
 
-  function extractDailyWeeklyFromQuotaData(data) {
-    if (!data || typeof data !== 'object') return null;
-    const allBuckets = [];
-    if (Array.isArray(data.groups)) {
-      for (let i = 0; i < data.groups.length; i++) {
-        const g = data.groups[i];
-        if (g && Array.isArray(g.buckets)) {
-          for (let j = 0; j < g.buckets.length; j++) {
-            allBuckets.push(g.buckets[j]);
+  function collectStringsFromModelList(arr, outSet) {
+    if (!Array.isArray(arr)) return;
+    for (let i = 0; i < arr.length; i++) {
+      const item = arr[i];
+      if (!item) continue;
+      if (typeof item === 'string') {
+        const t = item.trim();
+        if (t) outSet.add(t);
+      } else if (typeof item === 'number' && Number.isFinite(item)) {
+        outSet.add(String(item));
+      } else if (typeof item === 'object') {
+        const fields = [
+          item.label,
+          item.displayName,
+          item.display_name,
+          item.name,
+          item.model,
+          item.alias,
+          item.modelId,
+          item.model_id,
+          item.id,
+          item.modelOrAlias && item.modelOrAlias.model,
+          item.modelOrAlias && item.modelOrAlias.alias,
+        ];
+        for (let f = 0; f < fields.length; f++) {
+          if (fields[f] !== undefined && fields[f] !== null && String(fields[f]).trim()) {
+            outSet.add(String(fields[f]).trim());
           }
         }
       }
     }
-    if (allBuckets.length === 0 && Array.isArray(data.buckets)) {
-      for (let j = 0; j < data.buckets.length; j++) {
-        allBuckets.push(data.buckets[j]);
-      }
-    }
-    if (allBuckets.length === 0) return null;
+  }
 
+  function extractDailyWeeklyFromBuckets(buckets, now) {
     let daily = null;
     let weekly = null;
-    const now = Date.now();
+    if (!Array.isArray(buckets)) return { daily, weekly };
 
-    for (let i = 0; i < allBuckets.length; i++) {
-      const b = allBuckets[i];
+    for (let i = 0; i < buckets.length; i++) {
+      const b = buckets[i];
       if (!b || b.disabled) continue;
 
       let frac = null;
@@ -890,7 +1453,112 @@
       }
     }
 
-    return daily || weekly ? { daily, weekly } : null;
+    return { daily, weekly };
+  }
+
+  function extractDailyWeeklyFromQuotaData(data, modelLabelMap) {
+    if (!data || typeof data !== 'object') return null;
+    const now = Date.now();
+    const groups = [];
+
+    if (Array.isArray(data.groups) && data.groups.length > 0) {
+      for (let i = 0; i < data.groups.length; i++) {
+        const g = data.groups[i];
+        if (!g || !Array.isArray(g.buckets) || g.buckets.length === 0) continue;
+        const { daily, weekly } = extractDailyWeeklyFromBuckets(g.buckets, now);
+        if (!daily && !weekly) continue;
+
+        const idSet = new Set();
+        collectStringsFromModelList(g.modelIds || g.model_ids, idSet);
+        collectStringsFromModelList(g.models, idSet);
+        collectStringsFromModelList(g.modelConfigs || g.model_configs || g.clientModelConfigs, idSet);
+        for (let b = 0; b < g.buckets.length; b++) {
+          const bk = g.buckets[b];
+          if (!bk) continue;
+          collectStringsFromModelList(bk.modelIds || bk.model_ids || bk.models, idSet);
+          if (bk.modelId || bk.model_id) idSet.add(String(bk.modelId || bk.model_id));
+        }
+
+        // Enrich opaque model IDs with human-readable labels from clientModelConfigs
+        if (modelLabelMap && modelLabelMap.size > 0) {
+          Array.from(idSet).forEach((id) => {
+            const mapped = modelLabelMap.get(id);
+            if (mapped) idSet.add(mapped);
+          });
+        }
+
+        const rawLabel =
+          g.displayName ||
+          g.display_name ||
+          g.title ||
+          g.name ||
+          g.label ||
+          g.groupName ||
+          g.group_name ||
+          '';
+        let label = String(rawLabel || '').trim();
+        if (!label && idSet.size > 0) {
+          const readable = Array.from(idSet).find((x) => MODEL_NAME_REGEX.test(x));
+          if (readable) label = readable;
+        }
+        const rawKey = g.groupId || g.group_id || g.id || label || ('group-' + i);
+        groups.push({
+          key: String(rawKey).toLowerCase(),
+          label,
+          modelIds: Array.from(idSet).slice(0, 40),
+          daily,
+          weekly,
+        });
+      }
+    }
+
+    if (groups.length === 0 && Array.isArray(data.buckets) && data.buckets.length > 0) {
+      // Group flat buckets by model/group metadata when present, otherwise single default group
+      const byBucketGroup = new Map();
+      for (let j = 0; j < data.buckets.length; j++) {
+        const bk = data.buckets[j];
+        if (!bk || bk.disabled) continue;
+        const gLabel =
+          bk.groupDisplayName ||
+          bk.group_display_name ||
+          bk.groupName ||
+          bk.group_name ||
+          bk.modelDisplayName ||
+          bk.model_display_name ||
+          bk.modelName ||
+          bk.model_name ||
+          '';
+        const gKey = String(bk.groupId || bk.group_id || bk.modelId || bk.model_id || gLabel || 'default').toLowerCase();
+        if (!byBucketGroup.has(gKey)) {
+          byBucketGroup.set(gKey, { key: gKey, label: String(gLabel || '').trim(), buckets: [], ids: new Set() });
+        }
+        const rec = byBucketGroup.get(gKey);
+        rec.buckets.push(bk);
+        collectStringsFromModelList(bk.modelIds || bk.model_ids || bk.models, rec.ids);
+        if (bk.modelId || bk.model_id) rec.ids.add(String(bk.modelId || bk.model_id));
+      }
+      byBucketGroup.forEach((rec) => {
+        const { daily, weekly } = extractDailyWeeklyFromBuckets(rec.buckets, now);
+        if (!daily && !weekly) return;
+        if (modelLabelMap && modelLabelMap.size > 0) {
+          Array.from(rec.ids).forEach((id) => {
+            const mapped = modelLabelMap.get(id);
+            if (mapped) rec.ids.add(mapped);
+          });
+        }
+        groups.push({
+          key: rec.key,
+          label: rec.label,
+          modelIds: Array.from(rec.ids).slice(0, 40),
+          daily,
+          weekly,
+        });
+      });
+    }
+
+    if (groups.length === 0) return null;
+    const agg = aggregateTightestAcrossGroups(groups);
+    return { daily: agg.daily, weekly: agg.weekly, groups };
   }
 
   function findReduxStoreFromReactFiber() {
@@ -931,7 +1599,10 @@
     if (!SHOW_USAGE_WIDGET) return false;
     try {
       const store = findReduxStoreFromReactFiber();
-      if (!store) return false;
+      if (!store) {
+        recomputeActiveQuotaForCurrentModel(null, false);
+        return false;
+      }
 
       if (!reduxUnsub && typeof store.subscribe === 'function') {
         let subTimer = null;
@@ -939,12 +1610,18 @@
           if (subTimer) return;
           subTimer = setTimeout(() => {
             subTimer = null;
-            readReduxQuotaSlice(store);
-          }, 500);
+            if (!readReduxQuotaSlice(store)) {
+              recomputeActiveQuotaForCurrentModel(store, false);
+            }
+          }, 220);
         });
       }
 
-      return readReduxQuotaSlice(store);
+      const ok = readReduxQuotaSlice(store);
+      if (!ok) {
+        recomputeActiveQuotaForCurrentModel(store, false);
+      }
+      return ok;
     } catch (_e) {
       return false;
     }
@@ -954,6 +1631,7 @@
     try {
       const st = store.getState();
       if (!st || typeof st !== 'object') return false;
+      const modelLabelMap = collectModelLabelMapFromState(st);
 
       // 1. Primary source: latest fulfilled RTK Query entry across modelQuotaApi or any query slice with groups/buckets
       const queryEntries = [];
@@ -977,15 +1655,15 @@
       if (queryEntries.length > 0) {
         queryEntries.sort((a, b) => (b.fulfilledTimeStamp || 0) - (a.fulfilledTimeStamp || 0));
         for (let i = 0; i < queryEntries.length; i++) {
-          const parsed = extractDailyWeeklyFromQuotaData(queryEntries[i].data);
+          const parsed = extractDailyWeeklyFromQuotaData(queryEntries[i].data, modelLabelMap);
           if (parsed) {
-            saveQuotaState(parsed.daily, parsed.weekly, 'redux-summary');
+            saveQuotaState(parsed.daily, parsed.weekly, 'redux-summary', parsed.groups);
             return true;
           }
         }
       }
 
-      // 2. Fallback (only when no summary quota exists): scan clientModelConfigs[].quotaInfo
+      // 2. Fallback (only when no summary quota exists): scan clientModelConfigs[].quotaInfo per model
       const now = Date.now();
       for (let i = 0; i < sliceValues.length; i++) {
         const sl = sliceValues[i];
@@ -993,10 +1671,10 @@
           (sl && sl.cascadeModelConfigData && sl.cascadeModelConfigData.clientModelConfigs) ||
           (sl && sl.userStatus && sl.userStatus.cascadeModelConfigData && sl.userStatus.cascadeModelConfigData.clientModelConfigs);
         if (Array.isArray(configs) && configs.length > 0) {
-          let daily = null;
-          let weekly = null;
+          const modelGroups = [];
           for (let j = 0; j < configs.length; j++) {
-            const qi = configs[j] && configs[j].quotaInfo;
+            const cfg = configs[j];
+            const qi = cfg && cfg.quotaInfo;
             if (!qi) continue;
             const frac = qi.remainingFraction ?? qi.remaining_fraction;
             if (typeof frac === 'number' && Number.isFinite(frac)) {
@@ -1004,15 +1682,31 @@
                 pct: Math.max(0, Math.min(100, Math.round(frac * 100))),
                 resetAt: parseTimestampMs(qi.resetTime || qi.reset_time),
               };
-              if (entry.resetAt && entry.resetAt - now > 36 * 3600000) {
-                weekly = pickTighter(weekly, entry);
-              } else {
-                daily = pickTighter(daily, entry);
-              }
+              const isWeekly = Boolean(entry.resetAt && entry.resetAt - now > 36 * 3600000);
+              const label = String(cfg.label || cfg.displayName || cfg.display_name || cfg.name || '').trim();
+              const ids = [
+                label,
+                cfg.modelOrAlias && cfg.modelOrAlias.model,
+                cfg.modelOrAlias && cfg.modelOrAlias.alias,
+                cfg.model,
+                cfg.modelId,
+                cfg.id,
+              ]
+                .filter((x) => x !== undefined && x !== null && String(x).trim() !== '')
+                .map((x) => String(x).trim());
+              const key = (ids[1] || ids[0] || ('model-' + j)).toLowerCase();
+              modelGroups.push({
+                key,
+                label: label || ids[0] || '',
+                modelIds: Array.from(new Set(ids)),
+                daily: isWeekly ? null : entry,
+                weekly: isWeekly ? entry : null,
+              });
             }
           }
-          if (daily || weekly) {
-            saveQuotaState(daily, weekly, 'redux-models');
+          if (modelGroups.length > 0) {
+            const agg = aggregateTightestAcrossGroups(modelGroups);
+            saveQuotaState(agg.daily, agg.weekly, 'redux-models', modelGroups);
             return true;
           }
         }
@@ -1036,14 +1730,42 @@
       const isDailyHeader = (s) => /(?:Daily limit|Five Hour Limit|5-Hour Limit|일일 한도|5시간 남은 한도|5시간 한도)/i.test(s);
       const isWeeklyHeader = (s) => /(?:Weekly limit|주간 남은 한도|주간 한도)/i.test(s);
 
-      let daily = null;
-      let weekly = null;
+      const groupsByKey = new Map();
+      let currentGroupLabel = '';
+
+      const ensureGroup = (label) => {
+        const clean = (label || '').trim();
+        const key = clean ? clean.toLowerCase() : 'default';
+        if (!groupsByKey.has(key)) {
+          groupsByKey.set(key, {
+            key,
+            label: clean,
+            modelIds: clean ? [clean] : [],
+            daily: null,
+            weekly: null,
+          });
+        }
+        return groupsByKey.get(key);
+      };
 
       for (let i = 0; i < lines.length; i++) {
         const line = lines[i];
         const isDaily = isDailyHeader(line);
         const isWeekly = !isDaily && isWeeklyHeader(line);
-        if (!isDaily && !isWeekly) continue;
+
+        if (!isDaily && !isWeekly) {
+          // Detect model / group section header lines inside the quota panel
+          if (
+            line.length >= 3 &&
+            line.length <= 64 &&
+            MODEL_NAME_REGEX.test(line) &&
+            !/%/.test(line) &&
+            !/(?:resets|refresh|초기화|충전|remaining|남음)/i.test(line)
+          ) {
+            currentGroupLabel = line;
+          }
+          continue;
+        }
 
         let pct = null;
         let resetAt = null;
@@ -1061,13 +1783,16 @@
           }
         }
         if (pct !== null) {
-          if (isDaily) daily = pickTighter(daily, { pct, resetAt });
-          if (isWeekly) weekly = pickTighter(weekly, { pct, resetAt });
+          const grp = ensureGroup(currentGroupLabel);
+          if (isDaily) grp.daily = pickTighter(grp.daily, { pct, resetAt });
+          if (isWeekly) grp.weekly = pickTighter(grp.weekly, { pct, resetAt });
         }
       }
 
-      if (daily || weekly) {
-        saveQuotaState(daily, weekly, 'dom-panel');
+      const groups = Array.from(groupsByKey.values()).filter((g) => g.daily || g.weekly);
+      if (groups.length > 0) {
+        const agg = aggregateTightestAcrossGroups(groups);
+        saveQuotaState(agg.daily, agg.weekly, 'dom-panel', groups);
         return true;
       }
     } catch (_e) {}
@@ -2111,7 +2836,10 @@
       widgetRefs.miniBar.style.display = showMiniBar;
     }
     if (SHOW_USAGE_WIDGET && primaryPct !== null) {
-      const miniBarTitle = isKo ? `5시간 한도 ${primaryPct}% 남음` : `5-hour limit ${primaryPct}%`;
+      const badgePrefix = quotaState && quotaState.activeModelLabel ? `[${quotaState.activeModelLabel}] ` : '';
+      const miniBarTitle = isKo
+        ? `${badgePrefix}5시간 한도 ${primaryPct}% 남음`
+        : `${badgePrefix}5-hour limit ${primaryPct}%`;
       const miniWidth = primaryPct + '%';
       const warn = primaryPct >= 15 && primaryPct < 40;
       const low = primaryPct < 15;
@@ -2445,9 +3173,10 @@
     if (!scrapeTimer) {
       scrapeTimer = setTimeout(() => {
         scrapeTimer = null;
+        recomputeActiveQuotaForCurrentModel(reduxStoreRef, false);
         syncQuotaFromReduxStore();
         scrapeQuotaFromDom();
-      }, 600);
+      }, 350);
     }
   }
 
@@ -2532,7 +3261,20 @@
           isProcessing = false;
         }
       };
+      let modelCheckTimer1 = null;
+      let modelCheckTimer2 = null;
       const scheduleInteractiveRescan = () => {
+        if (SHOW_USAGE_WIDGET) {
+          if (modelCheckTimer1) clearTimeout(modelCheckTimer1);
+          if (modelCheckTimer2) clearTimeout(modelCheckTimer2);
+          modelCheckTimer1 = setTimeout(() => {
+            recomputeActiveQuotaForCurrentModel(reduxStoreRef, false);
+          }, 120);
+          modelCheckTimer2 = setTimeout(() => {
+            recomputeActiveQuotaForCurrentModel(reduxStoreRef, false);
+            syncQuotaFromReduxStore();
+          }, 450);
+        }
         if (currentMode !== MODES.KOREAN) return;
         if (popTimer1) clearTimeout(popTimer1);
         if (popTimer2) clearTimeout(popTimer2);
