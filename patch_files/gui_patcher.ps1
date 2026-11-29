@@ -280,20 +280,18 @@ function Invoke-RestoreOriginal {
     return @{ Success = $false; Message = "복원할 원본 백업 파일(app.asar.original.bak)이 없습니다.`n이미 원본 상태이거나 패치가 적용되지 않았습니다." }
 }
 
-# Build WPF Main Window (Custom WindowChrome title bar: no PowerShell icon + clickable LICENSES badge)
+# Build WPF Main Window (AllowsTransparency + rounded Border + DragMove: crisp corners, zero black bottom bar, no PowerShell icon)
 [xml]$xaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="안티그래비티 한글 패치 v$PatchAppVersion"
-        Width="480" SizeToContent="Height"
+        Width="504" SizeToContent="Height"
         WindowStartupLocation="CenterScreen"
         WindowStyle="None"
+        AllowsTransparency="True"
         ResizeMode="CanMinimize"
-        Background="#F8FAFC"
+        Background="Transparent"
         FontFamily="Malgun Gothic, Segoe UI">
-    <WindowChrome.WindowChrome>
-        <WindowChrome CaptionHeight="34" CornerRadius="8" GlassFrameThickness="0" ResizeBorderThickness="0"/>
-    </WindowChrome.WindowChrome>
     <Window.Resources>
         <LinearGradientBrush x:Key="GeminiGradientBrush" StartPoint="0,0.5" EndPoint="1,0.5">
             <GradientStop Color="#4285F4" Offset="0.0"/>
@@ -307,13 +305,12 @@ function Invoke-RestoreOriginal {
         </LinearGradientBrush>
         <Style x:Key="TitleBarControlButton" TargetType="Button">
             <Setter Property="Width" Value="42"/>
-            <Setter Property="Height" Value="34"/>
+            <Setter Property="Height" Value="36"/>
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="Foreground" Value="#334155"/>
             <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="FontSize" Value="12"/>
             <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="WindowChrome.IsHitTestVisibleInChrome" Value="True"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
@@ -333,7 +330,7 @@ function Invoke-RestoreOriginal {
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="Bd" Background="{TemplateBinding Background}">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="0,10,0,0">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Border>
                         <ControlTemplate.Triggers>
@@ -355,7 +352,6 @@ function Invoke-RestoreOriginal {
             <Setter Property="FontWeight" Value="Bold"/>
             <Setter Property="Padding" Value="7,2"/>
             <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="WindowChrome.IsHitTestVisibleInChrome" Value="True"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
@@ -425,21 +421,24 @@ function Invoke-RestoreOriginal {
         </Style>
     </Window.Resources>
 
-    <Border BorderBrush="#CBD5E1" BorderThickness="1" Background="#F8FAFC">
+    <Border Margin="12" CornerRadius="10" BorderBrush="#CBD5E1" BorderThickness="1" Background="#F8FAFC" SnapsToDevicePixels="True">
+        <Border.Effect>
+            <DropShadowEffect BlurRadius="16" ShadowDepth="3" Opacity="0.18" Color="#0F172A"/>
+        </Border.Effect>
         <Grid>
             <Grid.RowDefinitions>
-                <RowDefinition Height="34"/>
+                <RowDefinition Height="36"/>
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
-            <!-- Custom Title Bar (No PowerShell Icon + LICENSES Badge) -->
-            <Border Grid.Row="0" Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="0,0,0,1">
+            <!-- Custom Title Bar (Draggable, No PowerShell Icon + LICENSES Badge) -->
+            <Border x:Name="TitleBarArea" Grid.Row="0" Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="0,0,0,1" CornerRadius="10,10,0,0">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
-                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,0,0">
                         <TextBlock Text="안티그래비티 한글 패치 v$PatchAppVersion" FontSize="12" Foreground="#0F172A" VerticalAlignment="Center"/>
                         <Button x:Name="BtnLicenses" Content="LICENSES" Margin="8,0,0,0" VerticalAlignment="Center" Style="{StaticResource LicenseBadgeButton}" ToolTip="오픈소스 라이선스 및 원 저작자 정보 보기"/>
                     </StackPanel>
@@ -530,6 +529,7 @@ function Invoke-RestoreOriginal {
 $reader = New-Object System.Xml.XmlNodeReader $xaml
 $window = [Windows.Markup.XamlReader]::Load($reader)
 
+$titleBarArea  = $window.FindName("TitleBarArea")
 $btnLicenses   = $window.FindName("BtnLicenses")
 $btnMinimize   = $window.FindName("BtnMinimize")
 $btnClose      = $window.FindName("BtnClose")
@@ -548,6 +548,12 @@ $btnRestore    = $window.FindName("BtnRestore")
 $brushConv     = New-Object System.Windows.Media.BrushConverter
 $geminiBrush   = $window.FindResource("GeminiGradientBrush")
 
+$titleBarArea.Add_MouseLeftButtonDown({
+    param($s, $e)
+    if ($e.LeftButton -eq [System.Windows.Input.MouseButtonState]::Pressed) {
+        try { $window.DragMove() } catch {}
+    }
+})
 $btnMinimize.Add_Click({ $window.WindowState = [System.Windows.WindowState]::Minimized })
 $btnClose.Add_Click({ $window.Close() })
 
@@ -567,25 +573,26 @@ function Show-LicensesDialog {
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="LICENSES — 오픈소스 라이선스 및 출처"
-        Width="470" Height="440"
+        Width="494" Height="464"
         WindowStartupLocation="CenterOwner"
         WindowStyle="None"
+        AllowsTransparency="True"
         ResizeMode="NoResize"
-        Background="#F8FAFC"
+        Background="Transparent"
         FontFamily="Malgun Gothic, Segoe UI">
-    <WindowChrome.WindowChrome>
-        <WindowChrome CaptionHeight="34" CornerRadius="8" GlassFrameThickness="0" ResizeBorderThickness="0"/>
-    </WindowChrome.WindowChrome>
-    <Border BorderBrush="#CBD5E1" BorderThickness="1" Background="#F8FAFC">
+    <Border Margin="12" CornerRadius="10" BorderBrush="#CBD5E1" BorderThickness="1" Background="#F8FAFC" SnapsToDevicePixels="True">
+        <Border.Effect>
+            <DropShadowEffect BlurRadius="16" ShadowDepth="3" Opacity="0.2" Color="#0F172A"/>
+        </Border.Effect>
         <Grid>
             <Grid.RowDefinitions>
-                <RowDefinition Height="34"/>
+                <RowDefinition Height="36"/>
                 <RowDefinition Height="*"/>
             </Grid.RowDefinitions>
-            <Border Grid.Row="0" Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="0,0,0,1">
+            <Border x:Name="LicTitleBar" Grid.Row="0" Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="0,0,0,1" CornerRadius="10,10,0,0">
                 <Grid>
-                    <TextBlock Text="LICENSES — 오픈소스 라이선스 및 원 저작자 고지" FontSize="12" FontWeight="SemiBold" Foreground="#0F172A" VerticalAlignment="Center" Margin="12,0,0,0"/>
-                    <Button x:Name="BtnLicCloseTop" Content="&#x2715;" Width="42" Height="34" HorizontalAlignment="Right" Background="Transparent" Foreground="#334155" BorderThickness="0" Cursor="Hand" WindowChrome.IsHitTestVisibleInChrome="True"/>
+                    <TextBlock Text="LICENSES — 오픈소스 라이선스 및 원 저작자 고지" FontSize="12" FontWeight="SemiBold" Foreground="#0F172A" VerticalAlignment="Center" Margin="14,0,0,0"/>
+                    <Button x:Name="BtnLicCloseTop" Content="&#x2715;" Width="42" Height="36" HorizontalAlignment="Right" Background="Transparent" Foreground="#334155" BorderThickness="0" Cursor="Hand"/>
                 </Grid>
             </Border>
             <Grid Grid.Row="1" Margin="18">
@@ -621,6 +628,12 @@ function Show-LicensesDialog {
     $licReader = New-Object System.Xml.XmlNodeReader $licXaml
     $licWin    = [Windows.Markup.XamlReader]::Load($licReader)
     $licWin.Owner = $window
+    $licWin.FindName("LicTitleBar").Add_MouseLeftButtonDown({
+        param($s, $e)
+        if ($e.LeftButton -eq [System.Windows.Input.MouseButtonState]::Pressed) {
+            try { $licWin.DragMove() } catch {}
+        }
+    })
     $licWin.FindName("TxtLicBody").Text = $licenseText
     $licWin.FindName("BtnLicCloseTop").Add_Click({ $licWin.Close() })
     $licWin.FindName("BtnLicOk").Add_Click({ $licWin.Close() })
