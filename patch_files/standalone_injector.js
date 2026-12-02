@@ -115,6 +115,11 @@
     'Enter always submits. This adds a second shortcut.': 'Enter 키는 항상 전송됩니다. 추가 단축키를 설정합니다.',
     'Search shortcuts...': '단축키 검색...',
     'Search shortcuts…': '단축키 검색...',
+    'Search or enter a URL': '검색 또는 URL 입력',
+    'Search or enter a URL...': '검색 또는 URL 입력...',
+    'Permissions': '권한',
+    'Configure what the agent can do in local and remote conversations.': '로컬 및 원격 대화에서 에이전트가 수행할 수 있는 작업을 설정합니다.',
+    'Controls permissions for remote conversations.': '원격 대화의 권한을 제어합니다.',
   };
 
   const BUILTIN_PLACEHOLDERS = {
@@ -124,6 +129,8 @@
     'Search...': '검색...',
     'Search shortcuts...': '단축키 검색...',
     'Search shortcuts…': '단축키 검색...',
+    'Search or enter a URL': '검색 또는 URL 입력',
+    'Search or enter a URL...': '검색 또는 URL 입력...',
     'Filter...': '필터...',
     'Type a message...': '메시지를 입력하세요...',
   };
@@ -2433,7 +2440,8 @@
       }
       .ag-w-track {
         width: 100%;
-        height: 3.5px;
+        height: 4px;
+        flex-shrink: 0;
         border-radius: 999px;
         background: var(--ag-w-track);
         overflow: hidden;
@@ -2898,6 +2906,16 @@
 
     // Build static DOM skeleton ONCE; all future updates happen strictly in-place (zero flicker!)
     el.innerHTML = `
+      <div class="ag-w-lang">
+        <div class="ag-w-nav-row">
+          <span class="ag-w-nav-icon">${globeSvg}</span>
+          <span class="ag-w-nav-text" data-ag-ref="lang-title"></span>
+        </div>
+        <div class="ag-w-seg" role="group" aria-label="Language">
+          <button type="button" class="ag-w-seg-btn" data-ag-lang="korean">한글</button>
+          <button type="button" class="ag-w-seg-btn" data-ag-lang="off">EN</button>
+        </div>
+      </div>
       <div class="ag-w-usage">
         <div class="ag-w-nav-row">
           <span class="ag-w-nav-icon">${gaugeSvg}</span>
@@ -2928,16 +2946,6 @@
               <div class="ag-w-fill" data-ag-ref="weekly-fill" style="width: 0%;"></div>
             </div>
           </div>
-        </div>
-      </div>
-      <div class="ag-w-lang">
-        <div class="ag-w-nav-row">
-          <span class="ag-w-nav-icon">${globeSvg}</span>
-          <span class="ag-w-nav-text" data-ag-ref="lang-title"></span>
-        </div>
-        <div class="ag-w-seg" role="group" aria-label="Language">
-          <button type="button" class="ag-w-seg-btn" data-ag-lang="korean">한글</button>
-          <button type="button" class="ag-w-seg-btn" data-ag-lang="off">EN</button>
         </div>
       </div>
       <div class="ag-w-mini">
