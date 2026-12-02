@@ -49,7 +49,7 @@ function Read-WatcherConfig {
         mode            = "korean"
         showUsageWidget = $true
         autoRepatch     = $true
-        patchVersion    = "1.4.1"
+        patchVersion    = "1.4.2"
     }
     if (-not (Test-Path $ConfigPath)) { return $cfg }
     try {
