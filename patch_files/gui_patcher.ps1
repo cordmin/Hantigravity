@@ -12,7 +12,7 @@ try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 } catch {}
 
-$PatchAppVersion = "1.3.1"
+$PatchAppVersion = "1.4.0"
 $GitHubRepo      = "cordmin/Hantigravity"
 $ReleaseApiUrl   = "https://api.github.com/repos/$GitHubRepo/releases/latest"
 $script:IsPostUpdate = [bool]$PostUpdate
@@ -24,8 +24,17 @@ $PatcherJs   = Join-Path $PatchDir "patch_asar.js"
 $InjectorSrc = Join-Path $PatchDir "standalone_injector.js"
 $DictCurrent = Join-Path $PatchDir "korean_dict.json"
 $FontSrc     = Join-Path $PatchDir "fonts\PretendardVariable.woff2"
+$WatcherSrc  = Join-Path $PatchDir "auto_watcher.ps1"
+$WatcherVbs  = Join-Path $PatchDir "launch_watcher.vbs"
 $LicenseFile = Join-Path $PatchDir "LICENSE"
 $OflFile     = Join-Path $PatchDir "fonts\OFL.txt"
+
+$WatcherRuntimeDir = Join-Path $env:LOCALAPPDATA "Hantigravity"
+$WatcherConfigPath = Join-Path $WatcherRuntimeDir "config.json"
+$WatcherPidPath    = Join-Path $WatcherRuntimeDir "watcher.pid"
+$WatcherRunRegPath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
+$WatcherRunRegName = "HantigravityAutoWatcher"
+$WatcherMutexName  = "Local\HantigravityAutoWatcherMutex"
 
 $App20Root   = Join-Path $env:LOCALAPPDATA "Programs\Antigravity"
 $App20Dir    = Join-Path $App20Root "resources"
@@ -280,6 +289,116 @@ function Invoke-RestoreOriginal {
     return @{ Success = $false; Message = "복원할 원본 백업 파일(app.asar.original.bak)이 없습니다.`n이미 원본 상태이거나 패치가 적용되지 않았습니다." }
 }
 
+function Test-WatcherRunning {
+    try {
+        $existing = $null
+        if ([System.Threading.Mutex]::TryOpenExisting($WatcherMutexName, [ref]$existing)) {
+            if ($existing) { $existing.Dispose() }
+            return $true
+        }
+    } catch {}
+    return $false
+}
+
+function Save-HantigravityConfig {
+    param(
+        [string]$Mode,
+        [bool]$ShowUsageWidget,
+        [bool]$AutoRepatch
+    )
+    try {
+        if (-not (Test-Path $WatcherRuntimeDir)) {
+            New-Item -ItemType Directory -Path $WatcherRuntimeDir -Force | Out-Null
+        }
+        $normalizedMode = if ($Mode -eq "off") { "off" } else { "korean" }
+        $cfgObj = [ordered]@{
+            mode            = $normalizedMode
+            showUsageWidget = [bool]$ShowUsageWidget
+            autoRepatch     = [bool]$AutoRepatch
+            patchVersion    = $PatchAppVersion
+        }
+        $json = $cfgObj | ConvertTo-Json -Depth 3
+        [System.IO.File]::WriteAllText($WatcherConfigPath, $json, [System.Text.UTF8Encoding]::new($false))
+    } catch {}
+}
+
+function Sync-WatcherRuntimeFiles {
+    if (-not (Test-Path $WatcherRuntimeDir)) {
+        New-Item -ItemType Directory -Path $WatcherRuntimeDir -Force | Out-Null
+    }
+    foreach ($src in @($PatcherJs, $InjectorSrc, $DictCurrent, $WatcherSrc, $WatcherVbs)) {
+        if (Test-Path $src) {
+            Copy-Item -LiteralPath $src -Destination (Join-Path $WatcherRuntimeDir (Split-Path -Leaf $src)) -Force
+        }
+    }
+    if (Test-Path $FontSrc) {
+        $destFontDir = Join-Path $WatcherRuntimeDir "fonts"
+        if (-not (Test-Path $destFontDir)) {
+            New-Item -ItemType Directory -Path $destFontDir -Force | Out-Null
+        }
+        Copy-Item -LiteralPath $FontSrc -Destination (Join-Path $destFontDir "PretendardVariable.woff2") -Force
+    }
+}
+
+function Stop-AutoWatcherProcess {
+    if (Test-Path $WatcherPidPath) {
+        try {
+            $pidStr = [System.IO.File]::ReadAllText($WatcherPidPath, [System.Text.Encoding]::UTF8).Trim()
+            $pidVal = 0
+            if ([int]::TryParse($pidStr, [ref]$pidVal) -and $pidVal -gt 0) {
+                $p = Get-Process -Id $pidVal -ErrorAction SilentlyContinue
+                if ($p -and ($p.ProcessName -match '^powershell')) {
+                    Stop-Process -Id $pidVal -Force -ErrorAction SilentlyContinue
+                }
+            }
+        } catch {}
+        Remove-Item -LiteralPath $WatcherPidPath -Force -ErrorAction SilentlyContinue
+    }
+    for ($i = 0; $i -lt 10; $i++) {
+        if (-not (Test-WatcherRunning)) { break }
+        Start-Sleep -Milliseconds 150
+    }
+}
+
+function Enable-AutoWatcher {
+    param(
+        [string]$Mode,
+        [bool]$ShowUsageWidget
+    )
+    Sync-WatcherRuntimeFiles
+    Save-HantigravityConfig -Mode $Mode -ShowUsageWidget $ShowUsageWidget -AutoRepatch $true
+
+    $runtimeVbs = Join-Path $WatcherRuntimeDir "launch_watcher.vbs"
+    if (Test-Path $runtimeVbs) {
+        try {
+            $runCmd = "wscript.exe //nologo `"$runtimeVbs`""
+            Set-ItemProperty -Path $WatcherRunRegPath -Name $WatcherRunRegName -Value $runCmd -Force
+        } catch {}
+
+        # Restart watcher so updated auto_watcher.ps1 takes effect cleanly
+        Stop-AutoWatcherProcess
+        try {
+            Start-Process -FilePath "wscript.exe" -ArgumentList @("//nologo", "`"$runtimeVbs`"") -WindowStyle Hidden
+        } catch {}
+        for ($i = 0; $i -lt 15; $i++) {
+            if (Test-WatcherRunning) { break }
+            Start-Sleep -Milliseconds 150
+        }
+    }
+}
+
+function Disable-AutoWatcher {
+    param(
+        [string]$Mode = "korean",
+        [bool]$ShowUsageWidget = $true
+    )
+    Save-HantigravityConfig -Mode $Mode -ShowUsageWidget $ShowUsageWidget -AutoRepatch $false
+    try {
+        Remove-ItemProperty -Path $WatcherRunRegPath -Name $WatcherRunRegName -ErrorAction SilentlyContinue
+    } catch {}
+    Stop-AutoWatcherProcess
+}
+
 # Build WPF Main Window (AllowsTransparency + rounded Border + DragMove: crisp corners, zero black bottom bar, no PowerShell icon)
 [xml]$xaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -419,6 +538,34 @@ function Invoke-RestoreOriginal {
                 </Setter.Value>
             </Setter>
         </Style>
+        <Style x:Key="ToggleSwitchCheckBox" TargetType="CheckBox">
+            <Setter Property="Width" Value="44"/>
+            <Setter Property="Height" Value="24"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="CheckBox">
+                        <Border x:Name="Track" Width="44" Height="24" CornerRadius="12" Background="#CBD5E1" SnapsToDevicePixels="True">
+                            <Border x:Name="Thumb" Width="18" Height="18" CornerRadius="9" Background="#FFFFFF" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="3,0,3,0">
+                                <Border.Effect>
+                                    <DropShadowEffect BlurRadius="4" ShadowDepth="1" Opacity="0.22" Color="#0F172A"/>
+                                </Border.Effect>
+                            </Border>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Track" Property="Background" Value="{StaticResource GeminiGradientBrush}"/>
+                                <Setter TargetName="Thumb" Property="HorizontalAlignment" Value="Right"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Track" Property="Opacity" Value="0.5"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Window.Resources>
 
     <Border Margin="12" CornerRadius="10" BorderBrush="#CBD5E1" BorderThickness="1" Background="#F8FAFC" SnapsToDevicePixels="True">
@@ -456,6 +603,7 @@ function Invoke-RestoreOriginal {
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
 
                 <!-- Header -->
@@ -471,14 +619,14 @@ function Invoke-RestoreOriginal {
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
                         <TextBlock x:Name="TxtVersion" Grid.Column="0" Text="안티그래비티 버전 감지 중..." FontSize="14" FontWeight="Bold" Foreground="#1E293B" VerticalAlignment="Center"/>
-                        <Border x:Name="BadgeBorder" Grid.Column="1" VerticalAlignment="Center" CornerRadius="14" Padding="14,6" Background="#E2E8F0">
-                            <TextBlock x:Name="TxtPatchBadge" Text="확인 중" FontSize="12.5" FontWeight="SemiBold" Foreground="#475569"/>
+                        <Border x:Name="BadgeBorder" Grid.Column="1" VerticalAlignment="Center" CornerRadius="14" Padding="13,5" Background="#F1F5F9" BorderBrush="#E2E8F0" BorderThickness="1">
+                            <TextBlock x:Name="TxtPatchBadge" Text="확인 중" FontSize="12" FontWeight="SemiBold" Foreground="#475569"/>
                         </Border>
                     </Grid>
                 </Border>
 
                 <!-- Two-Column Settings Cards -->
-                <Grid Grid.Row="2" Margin="0,0,0,16">
+                <Grid Grid.Row="2" Margin="0,0,0,12">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="12"/>
@@ -494,18 +642,51 @@ function Invoke-RestoreOriginal {
                         </StackPanel>
                     </Border>
 
-                    <!-- Model Usage Widget Card -->
+                    <!-- Model Usage Widget Card (Toggle Switch) -->
                     <Border Grid.Column="2" Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="10" Padding="14">
-                        <StackPanel>
-                            <TextBlock Text="모델 사용량 위젯" FontSize="13" FontWeight="Bold" Foreground="#1E293B" Margin="0,0,0,10"/>
-                            <RadioButton x:Name="RbUsageOn" GroupName="UsageWidget" IsChecked="True" Margin="0,0,0,8" FontSize="13" FontWeight="SemiBold" Foreground="#0F172A" Content="사용"/>
-                            <RadioButton x:Name="RbUsageOff" GroupName="UsageWidget" FontSize="13" FontWeight="SemiBold" Foreground="#0F172A" Content="미사용"/>
-                        </StackPanel>
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="*"/>
+                            </Grid.RowDefinitions>
+                            <TextBlock Grid.Row="0" Text="모델 사용량 위젯" FontSize="13" FontWeight="Bold" Foreground="#1E293B" Margin="0,0,0,10"/>
+                            <Grid Grid.Row="1" VerticalAlignment="Center">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="TxtUsageState" Grid.Column="0" Text="사용 중" FontSize="13" FontWeight="SemiBold" Foreground="#0F172A" VerticalAlignment="Center"/>
+                                <CheckBox x:Name="ChkUsageWidget" Grid.Column="1" IsChecked="True" Style="{StaticResource ToggleSwitchCheckBox}"/>
+                            </Grid>
+                        </Grid>
                     </Border>
                 </Grid>
 
+                <!-- Auto Repatch Card -->
+                <Border Grid.Row="3" Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="10" Padding="14,13" Margin="0,0,0,16">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Margin="0,0,14,0" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,4">
+                                <TextBlock Text="업데이트 자동 한글 패치" FontSize="13" FontWeight="Bold" Foreground="#1E293B" VerticalAlignment="Center"/>
+                                <Border x:Name="MonitorBadgeBorder" Margin="8,0,0,0" CornerRadius="6" Padding="7,2" Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1" VerticalAlignment="Center">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Ellipse x:Name="MonitorDot" Width="6" Height="6" Fill="#CBD5E1" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="TxtMonitorStatus" Text="꺼짐" FontSize="10.5" FontWeight="SemiBold" Foreground="#94A3B8" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                            <TextBlock Text="Antigravity 업데이트를 자동으로 인식하여 한글패치하는 기능" FontSize="11.5" Foreground="#64748B" TextWrapping="Wrap"/>
+                        </StackPanel>
+                        <CheckBox x:Name="ChkAutoRepatch" Grid.Column="1" IsChecked="True" Style="{StaticResource ToggleSwitchCheckBox}"/>
+                    </Grid>
+                </Border>
+
                 <!-- Buttons -->
-                <Grid Grid.Row="3">
+                <Grid Grid.Row="4">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="1.35*"/>
                         <ColumnDefinition Width="10"/>
@@ -523,19 +704,23 @@ function Invoke-RestoreOriginal {
 $reader = New-Object System.Xml.XmlNodeReader $xaml
 $window = [Windows.Markup.XamlReader]::Load($reader)
 
-$titleBarArea  = $window.FindName("TitleBarArea")
-$btnLicenses   = $window.FindName("BtnLicenses")
-$btnMinimize   = $window.FindName("BtnMinimize")
-$btnClose      = $window.FindName("BtnClose")
-$txtVersion    = $window.FindName("TxtVersion")
-$txtPatchBadge = $window.FindName("TxtPatchBadge")
-$badgeBorder   = $window.FindName("BadgeBorder")
-$rbKorean      = $window.FindName("RbKorean")
-$rbEnglish     = $window.FindName("RbEnglish")
-$rbUsageOn     = $window.FindName("RbUsageOn")
-$rbUsageOff    = $window.FindName("RbUsageOff")
-$btnPatch      = $window.FindName("BtnPatch")
-$btnRestore    = $window.FindName("BtnRestore")
+$titleBarArea       = $window.FindName("TitleBarArea")
+$btnLicenses        = $window.FindName("BtnLicenses")
+$btnMinimize        = $window.FindName("BtnMinimize")
+$btnClose           = $window.FindName("BtnClose")
+$txtVersion         = $window.FindName("TxtVersion")
+$txtPatchBadge      = $window.FindName("TxtPatchBadge")
+$badgeBorder        = $window.FindName("BadgeBorder")
+$rbKorean           = $window.FindName("RbKorean")
+$rbEnglish          = $window.FindName("RbEnglish")
+$txtUsageState      = $window.FindName("TxtUsageState")
+$chkUsageWidget     = $window.FindName("ChkUsageWidget")
+$monitorBadgeBorder = $window.FindName("MonitorBadgeBorder")
+$monitorDot         = $window.FindName("MonitorDot")
+$txtMonitorStatus   = $window.FindName("TxtMonitorStatus")
+$chkAutoRepatch     = $window.FindName("ChkAutoRepatch")
+$btnPatch           = $window.FindName("BtnPatch")
+$btnRestore         = $window.FindName("BtnRestore")
 
 $brushConv     = New-Object System.Windows.Media.BrushConverter
 $geminiBrush   = $window.FindResource("GeminiGradientBrush")
@@ -921,46 +1106,122 @@ $btnLicenses.Add_Click({ Show-LicensesDialog })
 function Set-BadgeState {
     param(
         [string]$Text,
-        [string]$BgColor,
-        [string]$FgColor,
+        [string]$BgColor = "#F1F5F9",
+        [string]$FgColor = "#475569",
+        [string]$BorderColor = "#E2E8F0",
         [switch]$UseGeminiGradient
     )
     $txtPatchBadge.Text = $Text
     if ($UseGeminiGradient) {
         $badgeBorder.Background = $geminiBrush
+        $badgeBorder.BorderBrush = $brushConv.ConvertFromString("Transparent")
     } else {
         $badgeBorder.Background = $brushConv.ConvertFromString($BgColor)
+        $badgeBorder.BorderBrush = $brushConv.ConvertFromString($BorderColor)
     }
     $txtPatchBadge.Foreground = $brushConv.ConvertFromString($FgColor)
 }
 
+function Update-UsageToggleVisual {
+    if ([bool]$chkUsageWidget.IsChecked) {
+        $txtUsageState.Text = "사용 중"
+        $txtUsageState.Foreground = $brushConv.ConvertFromString("#0F172A")
+    } else {
+        $txtUsageState.Text = "미사용"
+        $txtUsageState.Foreground = $brushConv.ConvertFromString("#94A3B8")
+    }
+}
+
+function Update-MonitorBadgeVisual {
+    $running = Test-WatcherRunning
+    if ($running) {
+        $txtMonitorStatus.Text = "모니터링 중"
+        $txtMonitorStatus.Foreground = $brushConv.ConvertFromString("#334155")
+        $monitorDot.Fill = $brushConv.ConvertFromString("#10B981")
+        $monitorBadgeBorder.BorderBrush = $brushConv.ConvertFromString("#CBD5E1")
+    } else {
+        $txtMonitorStatus.Text = "꺼짐"
+        $txtMonitorStatus.Foreground = $brushConv.ConvertFromString("#94A3B8")
+        $monitorDot.Fill = $brushConv.ConvertFromString("#CBD5E1")
+        $monitorBadgeBorder.BorderBrush = $brushConv.ConvertFromString("#E2E8F0")
+    }
+}
+
+$chkUsageWidget.Add_Checked({ Update-UsageToggleVisual })
+$chkUsageWidget.Add_Unchecked({ Update-UsageToggleVisual })
+
+$script:IsInitializingUi = $false
+
+$chkAutoRepatch.Add_Click({
+    if ($script:IsInitializingUi) { return }
+    $mode = if ($rbEnglish.IsChecked) { "off" } else { "korean" }
+    $showUsage = [bool]$chkUsageWidget.IsChecked
+    $wantAuto = [bool]$chkAutoRepatch.IsChecked
+
+    $st = Get-AntigravityStatus
+    if ($st.Patched) {
+        if ($wantAuto) {
+            Enable-AutoWatcher -Mode $mode -ShowUsageWidget $showUsage
+        } else {
+            Disable-AutoWatcher -Mode $mode -ShowUsageWidget $showUsage
+        }
+    } else {
+        if (-not $wantAuto) {
+            Disable-AutoWatcher -Mode $mode -ShowUsageWidget $showUsage
+        } else {
+            Save-HantigravityConfig -Mode $mode -ShowUsageWidget $showUsage -AutoRepatch $true
+        }
+    }
+    Update-MonitorBadgeVisual
+})
+
 function Sync-InitialSettingsFromInstalledDict {
-    $installedDict = Join-Path $App20Dir "korean_dict.json"
-    if (-not (Test-Path $installedDict)) { return }
+    $script:IsInitializingUi = $true
     try {
-        $raw = [System.IO.File]::ReadAllText($installedDict, [System.Text.Encoding]::UTF8)
-        if ($raw -match '"mode"\s*:\s*"([^"]*)"') {
-            if ($Matches[1] -eq "off") {
-                $rbEnglish.IsChecked = $true
-            } else {
-                $rbKorean.IsChecked = $true
-            }
+        # 1) Load persisted config first (survives Antigravity updates)
+        if (Test-Path $WatcherConfigPath) {
+            try {
+                $cfgRaw = [System.IO.File]::ReadAllText($WatcherConfigPath, [System.Text.Encoding]::UTF8)
+                $cfg = $cfgRaw | ConvertFrom-Json
+                if ($cfg) {
+                    if ($cfg.mode -eq "off") { $rbEnglish.IsChecked = $true } else { $rbKorean.IsChecked = $true }
+                    if ($null -ne $cfg.showUsageWidget) { $chkUsageWidget.IsChecked = [bool]$cfg.showUsageWidget }
+                    if ($null -ne $cfg.autoRepatch) { $chkAutoRepatch.IsChecked = [bool]$cfg.autoRepatch }
+                }
+            } catch {}
         }
-        if ($raw -match '"showUsageWidget"\s*:\s*(true|false)') {
-            if ($Matches[1] -eq "false") {
-                $rbUsageOff.IsChecked = $true
-            } else {
-                $rbUsageOn.IsChecked = $true
-            }
+
+        # 2) Overlay installed dictionary if present
+        $installedDict = Join-Path $App20Dir "korean_dict.json"
+        if (Test-Path $installedDict) {
+            try {
+                $raw = [System.IO.File]::ReadAllText($installedDict, [System.Text.Encoding]::UTF8)
+                if ($raw -match '"mode"\s*:\s*"([^"]*)"') {
+                    if ($Matches[1] -eq "off") {
+                        $rbEnglish.IsChecked = $true
+                    } else {
+                        $rbKorean.IsChecked = $true
+                    }
+                }
+                if ($raw -match '"showUsageWidget"\s*:\s*(true|false)') {
+                    $chkUsageWidget.IsChecked = ($Matches[1] -ne "false")
+                }
+            } catch {}
         }
-    } catch {}
+    } finally {
+        $script:IsInitializingUi = $false
+        Update-UsageToggleVisual
+        Update-MonitorBadgeVisual
+    }
 }
 
 function Update-UiStatus {
     $st = Get-AntigravityStatus
+    Update-MonitorBadgeVisual
+
     if (-not $st.Installed) {
         $txtVersion.Text = "안티그래비티 미설치"
-        Set-BadgeState -Text "경로 없음" -BgColor "#FEE2E2" -FgColor "#B91C1C"
+        Set-BadgeState -Text "경로 없음" -BgColor "#FEE2E2" -FgColor "#B91C1C" -BorderColor "#FECACA"
         $btnPatch.IsEnabled = $false
         $btnRestore.IsEnabled = $false
         return
@@ -981,7 +1242,7 @@ function Update-UiStatus {
     if ($st.Patched -and ($st.PatchVersion -eq "v3") -and (-not $script:IsPostUpdate) -and ($versionMatches -or [string]::IsNullOrWhiteSpace($st.InstalledPatchVersion))) {
         Set-BadgeState -Text "한글 패치 적용 중" -FgColor "#FFFFFF" -UseGeminiGradient
     } else {
-        Set-BadgeState -Text "한글 패치 미적용" -BgColor "#FEF3C7" -FgColor "#B45309"
+        Set-BadgeState -Text "한글 패치 미적용" -BgColor "#F1F5F9" -FgColor "#475569" -BorderColor "#E2E8F0"
     }
 }
 
@@ -1112,10 +1373,20 @@ $btnPatch.Add_Click({
     $window.Dispatcher.Invoke([action]{}, [System.Windows.Threading.DispatcherPriority]::Background)
 
     $mode = if ($rbEnglish.IsChecked) { "off" } else { "korean" }
-    $showUsage = -not [bool]$rbUsageOff.IsChecked
+    $showUsage = [bool]$chkUsageWidget.IsChecked
+    $wantAuto = [bool]$chkAutoRepatch.IsChecked
+
+    # Pause watcher briefly during manual patching to avoid racing with it
+    Stop-AutoWatcherProcess
+
     $res = Invoke-ApplyPatch -Mode $mode -ShowUsageWidget $showUsage
 
     if ($res.Success) {
+        if ($wantAuto) {
+            Enable-AutoWatcher -Mode $mode -ShowUsageWidget $showUsage
+        } else {
+            Disable-AutoWatcher -Mode $mode -ShowUsageWidget $showUsage
+        }
         $script:IsPostUpdate = $false
         Update-UiStatus
     } else {
@@ -1127,7 +1398,7 @@ $btnPatch.Add_Click({
 $btnRestore.Add_Click({
     $confirmed = Show-CustomDialog `
         -Title "원본 상태 복원 확인" `
-        -Message "한글 패치를 제거하고 영문 원본 상태로 복원하시겠습니까?`n(실행 중인 Antigravity는 종료됩니다.)" `
+        -Message "한글 패치를 제거하고 영문 원본 상태로 복원하시겠습니까?`n(실행 중인 Antigravity와 자동 모니터링도 함께 종료됩니다.)" `
         -Buttons "YesNo" `
         -Icon "Question" `
         -PrimaryText "예" `
@@ -1137,6 +1408,10 @@ $btnRestore.Add_Click({
     $btnPatch.IsEnabled = $false
     $btnRestore.IsEnabled = $false
     $window.Dispatcher.Invoke([action]{}, [System.Windows.Threading.DispatcherPriority]::Background)
+
+    $mode = if ($rbEnglish.IsChecked) { "off" } else { "korean" }
+    $showUsage = [bool]$chkUsageWidget.IsChecked
+    Disable-AutoWatcher -Mode $mode -ShowUsageWidget $showUsage
 
     $res = Invoke-RestoreOriginal
     Update-UiStatus
