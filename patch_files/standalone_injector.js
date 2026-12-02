@@ -90,8 +90,31 @@
     'Search': '검색',
     'Thinking': '생각하는 중',
     'Thinking...': '생각하는 중...',
+    'Thinking…': '생각하는 중...',
     'Working': '작업 중',
     'Working...': '작업 중...',
+    'See all': '모두 보기',
+    'See less': '접기',
+    'Maximize Pane': '패널 최대화',
+    'Restore Pane': '패널 복원',
+    'Minimize Pane': '패널 최소화',
+    'Close Pane': '패널 닫기',
+    'Split': '분할',
+    'Split Right': '오른쪽으로 분할',
+    'Split Down': '아래로 분할',
+    'Split Left': '왼쪽으로 분할',
+    'Split Up': '위로 분할',
+    'Replace with New': '새 항목으로 교체',
+    'Customize Sections': '섹션 사용자 지정',
+    'Pull Requests': '풀 리퀘스트',
+    'Copy Project Name': '프로젝트 이름 복사',
+    'Project Settings': '프로젝트 설정',
+    'Show in File Explorer': '파일 탐색기에서 보기',
+    "How loud Antigravity's voice is.": 'Antigravity 음성의 크기입니다.',
+    'Code Preview': '코드 미리보기',
+    'Enter always submits. This adds a second shortcut.': 'Enter 키는 항상 전송됩니다. 추가 단축키를 설정합니다.',
+    'Search shortcuts...': '단축키 검색...',
+    'Search shortcuts…': '단축키 검색...',
   };
 
   const BUILTIN_PLACEHOLDERS = {
@@ -99,6 +122,8 @@
     'Ask anything, @ to mention, / for actions': '무엇이든 물어보세요 (@ 멘션, / 명령어)',
     'Ask anything, @ to mention, / for commands': '무엇이든 물어보세요 (@ 멘션, / 명령어)',
     'Search...': '검색...',
+    'Search shortcuts...': '단축키 검색...',
+    'Search shortcuts…': '단축키 검색...',
     'Filter...': '필터...',
     'Type a message...': '메시지를 입력하세요...',
   };
@@ -300,6 +325,18 @@
     {
       regex: /^Thinking for (.*?)$/i,
       replacer: (_, time) => `${formatTimeKo(time)} 동안 생각하는 중`,
+    },
+    {
+      regex: /^See all\s*\((\d+)\)$/i,
+      replacer: (_, n) => `모두 보기 (${n})`,
+    },
+    {
+      regex: /^Maximize Pane\s+(.+)$/i,
+      replacer: (_, shortcut) => `패널 최대화 ${shortcut}`,
+    },
+    {
+      regex: /^Restore Pane\s+(.+)$/i,
+      replacer: (_, shortcut) => `패널 복원 ${shortcut}`,
     },
     {
       regex: /^Ran command:\s*(.+)$/i,

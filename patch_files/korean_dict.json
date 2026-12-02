@@ -1,7 +1,7 @@
 {
   "mode": "korean",
   "showUsageWidget": true,
-  "patchVersion": "1.3.0",
+  "patchVersion": "1.4.1",
   "exact": {
     "File": "파일",
     "Edit": "편집",
@@ -543,7 +543,7 @@
     "Apply Changes": "변경 사항 적용",
     "Keep": "유지",
     "Keep All": "모두 유지",
-    "Always Proceed": "항상 진행",
+    "Always Proceed": "항상 자동 실행",
     "Ask for Review": "검토 요청",
     "Review Changes": "변경 사항 검토",
     "Attach File": "파일 첨부",
@@ -1311,12 +1311,34 @@
     "Set up": "설정하기",
     "Every command requires approval.": "모든 명령 실행 시 승인이 필요합니다.",
     "Run all commands without restrictions.": "모든 명령을 제한 없이 실행합니다.",
-    "Always Proceed": "항상 자동 실행",
     "Agent Decides": "에이전트가 결정",
     "Thinking effort": "추론 강도",
     "Thinking Effort": "추론 강도",
     "Extra High": "매우 높음",
-    "Minimal": "최소"
+    "Minimal": "최소",
+    "See all": "모두 보기",
+    "See less": "접기",
+    "Maximize Pane": "패널 최대화",
+    "Restore Pane": "패널 복원",
+    "Minimize Pane": "패널 최소화",
+    "Close Pane": "패널 닫기",
+    "Thinking…": "생각하는 중...",
+    "Split": "분할",
+    "Split Right": "오른쪽으로 분할",
+    "Split Down": "아래로 분할",
+    "Split Left": "왼쪽으로 분할",
+    "Split Up": "위로 분할",
+    "Replace with New": "새 항목으로 교체",
+    "Customize Sections": "섹션 사용자 지정",
+    "Pull Requests": "풀 리퀘스트",
+    "Copy Project Name": "프로젝트 이름 복사",
+    "Project Settings": "프로젝트 설정",
+    "Show in File Explorer": "파일 탐색기에서 보기",
+    "How loud Antigravity's voice is.": "Antigravity 음성의 크기입니다.",
+    "Code Preview": "코드 미리보기",
+    "Enter always submits. This adds a second shortcut.": "Enter 키는 항상 전송됩니다. 추가 단축키를 설정합니다.",
+    "Search shortcuts...": "단축키 검색...",
+    "Search shortcuts…": "단축키 검색..."
   },
   "placeholders": {
     "Ask a question, describe a task, or use / for commands": "질문하거나 작업을 설명하세요 (명령어: /)",
@@ -1359,6 +1381,8 @@
     "Write a comment...": "댓글을 입력하세요...",
     "Target text in PDF...": "PDF에서 찾을 텍스트...",
     "Prompt to run when triggered...": "실행 시 전달할 프롬프트 입력...",
-    "Type absolute path or navigate folders...": "절대 경로를 입력하거나 폴더를 탐색하세요..."
+    "Type absolute path or navigate folders...": "절대 경로를 입력하거나 폴더를 탐색하세요...",
+    "Search shortcuts...": "단축키 검색...",
+    "Search shortcuts…": "단축키 검색..."
   }
 }
