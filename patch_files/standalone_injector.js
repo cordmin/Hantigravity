@@ -425,7 +425,15 @@
       regex: /^<\s*1s$/i,
       replacer: () => '1초 미만',
     },
-    // Welcome / empty chat greeting patterns
+    // Welcome / empty chat greeting patterns (all 3 rotating home-greeting variants)
+    {
+      regex: /^Hey\s+there,\s*what should we build today\??$/i,
+      replacer: () => '안녕하세요. 오늘은 무엇을 만들어 볼까요?',
+    },
+    {
+      regex: /^Hey\s+(.+?),\s*what should we build today\??$/i,
+      replacer: (_, name) => `안녕하세요, ${name.trim()}님. 오늘은 무엇을 만들어 볼까요?`,
+    },
     {
       regex: /^Welcome back,\s*(.+?)\.\s*Where should we pick up\??$/i,
       replacer: (_, name) => `다시 오셨군요, ${name.trim()}님. 어디서부터 이어갈까요?`,
@@ -433,6 +441,14 @@
     {
       regex: /^Welcome back\.?\s*Where should we pick up\??$/i,
       replacer: () => '다시 오셨군요. 어디서부터 이어갈까요?',
+    },
+    {
+      regex: /^Good to see you,\s*(.+?)\.\s*What(?:'s| is) next\??$/i,
+      replacer: (_, name) => `반갑습니다, ${name.trim()}님. 다음은 무엇을 할까요?`,
+    },
+    {
+      regex: /^Good to see you\.?\s*What(?:'s| is) next\??$/i,
+      replacer: () => '반갑습니다. 다음은 무엇을 할까요?',
     },
     {
       regex: /^Welcome back,\s*(.+?)[.!]?$/i,
@@ -1929,8 +1945,7 @@
       tag === 'STYLE' ||
       tag === 'NOSCRIPT' ||
       tag === 'SVG' ||
-      tag === 'CANVAS' ||
-      tag === 'TEXTAREA'
+      tag === 'CANVAS'
     ) {
       return true;
     }

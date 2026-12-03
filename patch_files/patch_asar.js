@@ -534,43 +534,45 @@ function patchUtilsJs(code) {
                 return opts;
             }
         };
-        if (typeof electron_1.dialog.showMessageBox === 'function') {
-            const __origShowMessageBox = electron_1.dialog.showMessageBox.bind(electron_1.dialog);
-            electron_1.dialog.showMessageBox = function (...args) {
-                if (args.length >= 2 && args[1] && typeof args[1] === 'object') {
-                    args[1] = __agTranslateDialogOptions(args[1]);
-                } else if (args.length >= 1 && args[0] && typeof args[0] === 'object' && !args[0].webContents) {
-                    args[0] = __agTranslateDialogOptions(args[0]);
-                }
-                return __origShowMessageBox(...args);
-            };
-        }
-        if (typeof electron_1.dialog.showMessageBoxSync === 'function') {
-            const __origShowMessageBoxSync = electron_1.dialog.showMessageBoxSync.bind(electron_1.dialog);
-            electron_1.dialog.showMessageBoxSync = function (...args) {
-                if (args.length >= 2 && args[1] && typeof args[1] === 'object') {
-                    args[1] = __agTranslateDialogOptions(args[1]);
-                } else if (args.length >= 1 && args[0] && typeof args[0] === 'object' && !args[0].webContents) {
-                    args[0] = __agTranslateDialogOptions(args[0]);
-                }
-                return __origShowMessageBoxSync(...args);
-            };
-        }
-        if (typeof electron_1.dialog.showErrorBox === 'function') {
-            const __origShowErrorBox = electron_1.dialog.showErrorBox.bind(electron_1.dialog);
-            electron_1.dialog.showErrorBox = function (title, content) {
-                try {
-                    const payload = __agLoadScriptAndDict();
-                    const mode = global.__agLangModeOverride || (payload && payload.mode) || 'korean';
-                    if (mode !== 'off') {
-                        const exactMap = payload && payload.dict && payload.dict.exact ? payload.dict.exact : null;
-                        title = __agTranslateDialogText(title, exactMap);
-                        content = __agTranslateDialogText(content, exactMap);
+        try {
+            if (typeof electron_1.dialog.showMessageBox === 'function') {
+                const __origShowMessageBox = electron_1.dialog.showMessageBox.bind(electron_1.dialog);
+                electron_1.dialog.showMessageBox = function (...args) {
+                    if (args.length >= 2 && args[1] && typeof args[1] === 'object') {
+                        args[1] = __agTranslateDialogOptions(args[1]);
+                    } else if (args.length >= 1 && args[0] && typeof args[0] === 'object' && !args[0].webContents) {
+                        args[0] = __agTranslateDialogOptions(args[0]);
                     }
-                } catch (_e) {}
-                return __origShowErrorBox(title, content);
-            };
-        }
+                    return __origShowMessageBox(...args);
+                };
+            }
+            if (typeof electron_1.dialog.showMessageBoxSync === 'function') {
+                const __origShowMessageBoxSync = electron_1.dialog.showMessageBoxSync.bind(electron_1.dialog);
+                electron_1.dialog.showMessageBoxSync = function (...args) {
+                    if (args.length >= 2 && args[1] && typeof args[1] === 'object') {
+                        args[1] = __agTranslateDialogOptions(args[1]);
+                    } else if (args.length >= 1 && args[0] && typeof args[0] === 'object' && !args[0].webContents) {
+                        args[0] = __agTranslateDialogOptions(args[0]);
+                    }
+                    return __origShowMessageBoxSync(...args);
+                };
+            }
+            if (typeof electron_1.dialog.showErrorBox === 'function') {
+                const __origShowErrorBox = electron_1.dialog.showErrorBox.bind(electron_1.dialog);
+                electron_1.dialog.showErrorBox = function (title, content) {
+                    try {
+                        const payload = __agLoadScriptAndDict();
+                        const mode = global.__agLangModeOverride || (payload && payload.mode) || 'korean';
+                        if (mode !== 'off') {
+                            const exactMap = payload && payload.dict && payload.dict.exact ? payload.dict.exact : null;
+                            title = __agTranslateDialogText(title, exactMap);
+                            content = __agTranslateDialogText(content, exactMap);
+                        }
+                    } catch (_e) {}
+                    return __origShowErrorBox(title, content);
+                };
+            }
+        } catch (_e) {}
     }
 
     const __agInjectKoreanUi = (targetContents) => {
@@ -725,6 +727,47 @@ function __agTranslateTrayTemplate(items) {
   return patched + '\n' + trayHelper;
 }
 
+function patchUpdaterJs(code) {
+  if (code.includes(PATCH_MARKER)) {
+    return code;
+  }
+
+  const updaterHelper = `
+// ${PATCH_MARKER}
+const __agUpdaterFs = require('fs');
+const __agUpdaterPath = require('path');
+function __agIsUpdaterKorean() {
+    if (global.__agLangModeOverride === 'off') return false;
+    if (global.__agLangModeOverride === 'korean') return true;
+    const candidates = [
+        __agUpdaterPath.join(process.resourcesPath || '', 'korean_dict.json'),
+        __agUpdaterPath.join(__dirname, 'korean_dict.json'),
+    ];
+    for (const p of candidates) {
+        try {
+            if (__agUpdaterFs.existsSync(p)) {
+                const parsed = JSON.parse(__agUpdaterFs.readFileSync(p, 'utf8'));
+                if (parsed && parsed.mode) return parsed.mode !== 'off';
+            }
+        } catch (_e) {}
+    }
+    return true;
+}
+`;
+
+  let patched = code;
+  patched = patched.replace(
+    /title:\s*'Check for Updates',\s*\r?\n\s*message:\s*'No updates available',\s*\r?\n\s*buttons:\s*\['OK'\],/,
+    "title: __agIsUpdaterKorean() ? '업데이트 확인' : 'Check for Updates',\n                message: __agIsUpdaterKorean() ? '사용 가능한 업데이트가 없습니다.' : 'No updates available',\n                buttons: [__agIsUpdaterKorean() ? '확인' : 'OK'],"
+  );
+
+  if (patched === code) {
+    return code;
+  }
+
+  return patched + '\n' + updaterHelper;
+}
+
 function validateJsSyntax(filename, code) {
   try {
     new vm.Script(code, { filename });
@@ -786,6 +829,7 @@ function main() {
   const utilsBuf = readAsarFile(asar, 'dist/utils.js');
   const preloadBuf = readAsarFile(asar, 'dist/preload.js');
   const trayBuf = readAsarFile(asar, 'dist/tray.js');
+  const updaterBuf = readAsarFile(asar, 'dist/updater.js');
 
   if (!menuBuf || !utilsBuf) {
     throw new Error('Required files (dist/menu.js or dist/utils.js) not found inside app.asar');
@@ -795,11 +839,13 @@ function main() {
   const patchedUtils = patchUtilsJs(utilsBuf.toString('utf8'));
   const patchedPreload = preloadBuf ? patchPreloadJs(preloadBuf.toString('utf8')) : null;
   const patchedTray = trayBuf ? patchTrayJs(trayBuf.toString('utf8')) : null;
+  const patchedUpdater = updaterBuf ? patchUpdaterJs(updaterBuf.toString('utf8')) : null;
 
   validateJsSyntax('dist/menu.js', patchedMenu);
   validateJsSyntax('dist/utils.js', patchedUtils);
   if (patchedPreload) validateJsSyntax('dist/preload.js', patchedPreload);
   if (patchedTray) validateJsSyntax('dist/tray.js', patchedTray);
+  if (patchedUpdater) validateJsSyntax('dist/updater.js', patchedUpdater);
 
   const overrides = {
     'dist/menu.js': Buffer.from(patchedMenu, 'utf8'),
@@ -810,6 +856,9 @@ function main() {
   }
   if (patchedTray) {
     overrides['dist/tray.js'] = Buffer.from(patchedTray, 'utf8');
+  }
+  if (patchedUpdater) {
+    overrides['dist/updater.js'] = Buffer.from(patchedUpdater, 'utf8');
   }
   if (injectorPath && fs.existsSync(injectorPath)) {
     overrides['dist/standalone_injector.js'] = fs.readFileSync(injectorPath);
@@ -834,4 +883,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { readAsar, readAsarFile, writeAsar, patchMenuJs, patchUtilsJs, patchPreloadJs, patchTrayJs };
+module.exports = { readAsar, readAsarFile, writeAsar, patchMenuJs, patchUtilsJs, patchPreloadJs, patchTrayJs, patchUpdaterJs };
