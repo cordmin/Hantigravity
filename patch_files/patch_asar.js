@@ -490,6 +490,89 @@ function patchUtilsJs(code) {
         electron_1.ipcMain.handle('__ag_i18n:save-quota-cache', (_event, data) => __agWriteQuotaCache(data));
     }
 
+    if (!global.__agI18nDialogPatched && electron_1.dialog) {
+        global.__agI18nDialogPatched = true;
+        const __agDialogExact = {
+            'Check for Updates': '업데이트 확인',
+            'No updates available': '사용 가능한 업데이트가 없습니다.',
+            'Update Available': '업데이트 가능',
+            'Update Ready': '업데이트 준비 완료',
+            'OK': '확인',
+            'Cancel': '취소',
+            'Close': '닫기',
+            'Cannot open folder': '폴더를 열 수 없습니다',
+            'Folder is on the Windows filesystem': '폴더가 Windows 파일 시스템에 있습니다',
+            'Connect a device': '기기 연결',
+            'Stop SSH server': 'SSH 서버 중지',
+            'Stop Server': '서버 중지',
+            'Choose another SSH config file': '다른 SSH 설정 파일 선택',
+            'Choose Another File…': '다른 파일 선택…',
+            'Choose Another File...': '다른 파일 선택...',
+        };
+        const __agTranslateDialogText = (text, exactMap) => {
+            if (typeof text !== 'string' || !text) return text;
+            if (Object.prototype.hasOwnProperty.call(__agDialogExact, text)) return __agDialogExact[text];
+            if (exactMap && Object.prototype.hasOwnProperty.call(exactMap, text)) return exactMap[text];
+            return text;
+        };
+        const __agTranslateDialogOptions = (opts) => {
+            if (!opts || typeof opts !== 'object') return opts;
+            try {
+                const payload = __agLoadScriptAndDict();
+                const mode = global.__agLangModeOverride || (payload && payload.mode) || 'korean';
+                if (mode === 'off') return opts;
+                const exactMap = payload && payload.dict && payload.dict.exact ? payload.dict.exact : null;
+                const copy = Object.assign({}, opts);
+                if (typeof copy.title === 'string') copy.title = __agTranslateDialogText(copy.title, exactMap);
+                if (typeof copy.message === 'string') copy.message = __agTranslateDialogText(copy.message, exactMap);
+                if (typeof copy.detail === 'string') copy.detail = __agTranslateDialogText(copy.detail, exactMap);
+                if (Array.isArray(copy.buttons)) {
+                    copy.buttons = copy.buttons.map((b) => __agTranslateDialogText(b, exactMap));
+                }
+                return copy;
+            } catch (_e) {
+                return opts;
+            }
+        };
+        if (typeof electron_1.dialog.showMessageBox === 'function') {
+            const __origShowMessageBox = electron_1.dialog.showMessageBox.bind(electron_1.dialog);
+            electron_1.dialog.showMessageBox = function (...args) {
+                if (args.length >= 2 && args[1] && typeof args[1] === 'object') {
+                    args[1] = __agTranslateDialogOptions(args[1]);
+                } else if (args.length >= 1 && args[0] && typeof args[0] === 'object' && !args[0].webContents) {
+                    args[0] = __agTranslateDialogOptions(args[0]);
+                }
+                return __origShowMessageBox(...args);
+            };
+        }
+        if (typeof electron_1.dialog.showMessageBoxSync === 'function') {
+            const __origShowMessageBoxSync = electron_1.dialog.showMessageBoxSync.bind(electron_1.dialog);
+            electron_1.dialog.showMessageBoxSync = function (...args) {
+                if (args.length >= 2 && args[1] && typeof args[1] === 'object') {
+                    args[1] = __agTranslateDialogOptions(args[1]);
+                } else if (args.length >= 1 && args[0] && typeof args[0] === 'object' && !args[0].webContents) {
+                    args[0] = __agTranslateDialogOptions(args[0]);
+                }
+                return __origShowMessageBoxSync(...args);
+            };
+        }
+        if (typeof electron_1.dialog.showErrorBox === 'function') {
+            const __origShowErrorBox = electron_1.dialog.showErrorBox.bind(electron_1.dialog);
+            electron_1.dialog.showErrorBox = function (title, content) {
+                try {
+                    const payload = __agLoadScriptAndDict();
+                    const mode = global.__agLangModeOverride || (payload && payload.mode) || 'korean';
+                    if (mode !== 'off') {
+                        const exactMap = payload && payload.dict && payload.dict.exact ? payload.dict.exact : null;
+                        title = __agTranslateDialogText(title, exactMap);
+                        content = __agTranslateDialogText(content, exactMap);
+                    }
+                } catch (_e) {}
+                return __origShowErrorBox(title, content);
+            };
+        }
+    }
+
     const __agInjectKoreanUi = (targetContents) => {
         if (!targetContents || targetContents.isDestroyed?.()) return;
         try {

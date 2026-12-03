@@ -425,6 +425,73 @@
       regex: /^<\s*1s$/i,
       replacer: () => '1초 미만',
     },
+    // Welcome / empty chat greeting patterns
+    {
+      regex: /^Welcome back,\s*(.+?)\.\s*Where should we pick up\??$/i,
+      replacer: (_, name) => `다시 오셨군요, ${name.trim()}님. 어디서부터 이어갈까요?`,
+    },
+    {
+      regex: /^Welcome back\.?\s*Where should we pick up\??$/i,
+      replacer: () => '다시 오셨군요. 어디서부터 이어갈까요?',
+    },
+    {
+      regex: /^Welcome back,\s*(.+?)[.!]?$/i,
+      replacer: (_, name) => `다시 오셨군요, ${name.trim()}님.`,
+    },
+    {
+      regex: /^Welcome back[.!]?$/i,
+      replacer: () => '다시 오셨군요.',
+    },
+    {
+      regex: /^Where should we pick up\??$/i,
+      replacer: () => '어디서부터 이어갈까요?',
+    },
+    {
+      regex: /^Good morning,\s*(.+?)\.\s*Where should we pick up\??$/i,
+      replacer: (_, name) => `좋은 아침입니다, ${name.trim()}님. 어디서부터 이어갈까요?`,
+    },
+    {
+      regex: /^Good afternoon,\s*(.+?)\.\s*Where should we pick up\??$/i,
+      replacer: (_, name) => `좋은 오후입니다, ${name.trim()}님. 어디서부터 이어갈까요?`,
+    },
+    {
+      regex: /^Good evening,\s*(.+?)\.\s*Where should we pick up\??$/i,
+      replacer: (_, name) => `좋은 저녁입니다, ${name.trim()}님. 어디서부터 이어갈까요?`,
+    },
+    {
+      regex: /^Good morning,\s*(.+?)[.!]?$/i,
+      replacer: (_, name) => `좋은 아침입니다, ${name.trim()}님.`,
+    },
+    {
+      regex: /^Good afternoon,\s*(.+?)[.!]?$/i,
+      replacer: (_, name) => `좋은 오후입니다, ${name.trim()}님.`,
+    },
+    {
+      regex: /^Good evening,\s*(.+?)[.!]?$/i,
+      replacer: (_, name) => `좋은 저녁입니다, ${name.trim()}님.`,
+    },
+    // Feedback page dynamic patterns
+    {
+      regex: /^Send feedback as\s+(.+)$/i,
+      replacer: (_, email) => `${email.trim()} 계정으로 피드백 보내기`,
+    },
+    {
+      regex: /^Visit\s+(?:Legal Help|법적 도움말)\s+to ask for content changes for legal reasons\.?$/i,
+      replacer: () => '법적 도움말에서 법적 사유에 따른 콘텐츠 변경을 요청할 수 있습니다.',
+    },
+    // Marketplace dynamic patterns
+    {
+      regex: /^\+?\s*See\s+(\d+)\s+more$/i,
+      replacer: (_, n) => `${n}개 더 보기`,
+    },
+    {
+      regex: /^Build applications and shell workflows with the Gemini Interactions API,[\s\S]*$/i,
+      replacer: () => 'Gemini Interactions API, Decisions API, Live API, Genie 4 및 Gemini API CLI로 텍스트·이미지·동영상·음성·음악 생성과 에이전트 앱을 구축합니다.',
+    },
+    {
+      regex: /^Robotics skills for any robot: 3D perception,[\s\S]*$/i,
+      replacer: () => '3D 인식, 충돌 없는 모션 플래닝, 비주얼 서보잉, sim2real, MuJoCo 시뮬레이션 등 로봇 개발을 위한 스킬을 제공합니다.',
+    },
   ];
 
   // Live agent activity / focus status patterns (applied only to concise single-line UI status labels)
@@ -2047,6 +2114,147 @@
     return true;
   }
 
+  function hasDirectGreetingPrefix(el) {
+    if (!el || el.nodeType !== 1 || !el.childNodes || el.childNodes.length < 2) return false;
+    for (let i = 0; i < el.childNodes.length; i++) {
+      const c = el.childNodes[i];
+      if (c.nodeType === 3 && /^\s*(?:Welcome back|Good (?:morning|afternoon|evening))\b/i.test(c.nodeValue || '')) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function translateCompoundGreetingElement(el) {
+    if (currentMode !== MODES.KOREAN || !hasDirectGreetingPrefix(el)) return false;
+
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, {
+      acceptNode: function (n) {
+        const p = n.parentElement;
+        if (!p || shouldIgnoreElement(p)) return NodeFilter.FILTER_REJECT;
+        return n.nodeValue && n.nodeValue.length > 0 ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
+      },
+    });
+    const nodes = [];
+    let cur;
+    while ((cur = walker.nextNode())) {
+      nodes.push(cur);
+    }
+    if (nodes.length < 2) return false;
+
+    const origTexts = nodes.map((n) =>
+      lastTranslatedMap.get(n) === n.nodeValue && originalTextMap.has(n) ? originalTextMap.get(n) : n.nodeValue
+    );
+    const fullText = origTexts.join('').replace(/\s+/g, ' ').trim();
+    if (
+      !/^(?:Welcome back|Good (?:morning|afternoon|evening))(?:,\s*.+?)?(?:[.!]?\s*Where should we pick up\??|[.!]?)$/i.test(
+        fullText
+      )
+    ) {
+      return false;
+    }
+
+    const hasNameComma = /^(?:Welcome back|Good (?:morning|afternoon|evening)),\s*\S+/i.test(fullText);
+    const replaceGreetingPrefix = (str) =>
+      str
+        .replace(/Welcome back/i, '다시 오셨군요')
+        .replace(/Good morning/i, '좋은 아침입니다')
+        .replace(/Good afternoon/i, '좋은 오후입니다')
+        .replace(/Good evening/i, '좋은 저녁입니다');
+
+    for (let i = 0; i < nodes.length; i++) {
+      const n = nodes[i];
+      const orig = origTexts[i];
+      const isLast = i === nodes.length - 1;
+      let next = orig;
+
+      if (i === 0) {
+        next = replaceGreetingPrefix(next);
+      }
+
+      if (/^\s*\.?\s*Where should we pick up\??\s*$/i.test(orig)) {
+        next = hasNameComma ? '님. 어디서부터 이어갈까요?' : '. 어디서부터 이어갈까요?';
+      } else if (/^(.+?)\.\s*Where should we pick up\??\s*$/i.test(next)) {
+        const m = /^(.+?)\.\s*Where should we pick up\??\s*$/i.exec(next);
+        next = hasNameComma ? `${m[1].trimEnd()}님. 어디서부터 이어갈까요?` : `${m[1].trimEnd()}. 어디서부터 이어갈까요?`;
+      } else if (isLast && hasNameComma && /^\s*[.!]\s*$/.test(orig)) {
+        next = '님.';
+      }
+
+      if (next !== n.nodeValue) {
+        setTextNodeTranslated(n, next);
+      }
+    }
+    return true;
+  }
+
+  function hasDirectFeedbackCompoundText(el) {
+    if (!el || el.nodeType !== 1 || !el.childNodes || el.childNodes.length < 2) return false;
+    for (let i = 0; i < el.childNodes.length; i++) {
+      const c = el.childNodes[i];
+      if (
+        c.nodeType === 3 &&
+        /^\s*(?:Visit\s*$|to ask for content changes for legal reasons\.?|Send feedback as\b)/i.test(c.nodeValue || '')
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function translateCompoundFeedbackElement(el) {
+    if (currentMode !== MODES.KOREAN || !hasDirectFeedbackCompoundText(el)) return false;
+
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, {
+      acceptNode: function (n) {
+        const p = n.parentElement;
+        if (!p || shouldIgnoreElement(p)) return NodeFilter.FILTER_REJECT;
+        return n.nodeValue && n.nodeValue.length > 0 ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
+      },
+    });
+    const nodes = [];
+    let cur;
+    while ((cur = walker.nextNode())) {
+      nodes.push(cur);
+    }
+    if (nodes.length < 2) return false;
+
+    const origTexts = nodes.map((n) =>
+      lastTranslatedMap.get(n) === n.nodeValue && originalTextMap.has(n) ? originalTextMap.get(n) : n.nodeValue
+    );
+    const fullText = origTexts.join('').replace(/\s+/g, ' ').trim();
+
+    if (/^Visit\s+(?:Legal Help|법적 도움말)\s+to ask for content changes for legal reasons\.?$/i.test(fullText)) {
+      for (let i = 0; i < nodes.length; i++) {
+        const n = nodes[i];
+        const orig = origTexts[i];
+        if (/^\s*Visit\s*$/i.test(orig)) {
+          setTextNodeTranslated(n, '');
+        } else if (/^\s*Legal Help\s*$/i.test(orig)) {
+          setTextNodeTranslated(n, '법적 도움말');
+        } else if (/^\s*to ask for content changes for legal reasons\.?\s*$/i.test(orig)) {
+          setTextNodeTranslated(n, '에서 법적 사유에 따른 콘텐츠 변경을 요청할 수 있습니다.');
+        }
+      }
+      return true;
+    }
+
+    if (/^Send feedback as\s+\S+/i.test(fullText)) {
+      for (let i = 0; i < nodes.length; i++) {
+        const n = nodes[i];
+        const orig = origTexts[i];
+        if (/^\s*Send feedback as\s*$/i.test(orig)) {
+          setTextNodeTranslated(n, '');
+        } else if (i === nodes.length - 1 && !/계정으로 피드백 보내기/.test(orig)) {
+          setTextNodeTranslated(n, `${orig.trim()} 계정으로 피드백 보내기`);
+        }
+      }
+      return true;
+    }
+
+    return false;
+  }
+
   function translateTextNode(node, skipAncestorCheck) {
     if (currentMode !== MODES.KOREAN) return;
     if (!node || node.nodeType !== 3) return;
@@ -2087,6 +2295,18 @@
       if (translateCompoundElement(parent)) return;
     } else if (parent.parentElement && hasDirectPermanentlyDeleteText(parent.parentElement)) {
       if (translateCompoundElement(parent.parentElement)) return;
+    }
+
+    if (hasDirectGreetingPrefix(parent)) {
+      if (translateCompoundGreetingElement(parent)) return;
+    } else if (parent.parentElement && hasDirectGreetingPrefix(parent.parentElement)) {
+      if (translateCompoundGreetingElement(parent.parentElement)) return;
+    }
+
+    if (hasDirectFeedbackCompoundText(parent)) {
+      if (translateCompoundFeedbackElement(parent)) return;
+    } else if (parent.parentElement && hasDirectFeedbackCompoundText(parent.parentElement)) {
+      if (translateCompoundFeedbackElement(parent.parentElement)) return;
     }
 
     // Avoid translating conversation list titles with open-ended verb rules; allow in main workspace/activity UI
