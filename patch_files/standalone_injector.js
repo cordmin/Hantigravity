@@ -120,6 +120,39 @@
     'Permissions': '권한',
     'Configure what the agent can do in local and remote conversations.': '로컬 및 원격 대화에서 에이전트가 수행할 수 있는 작업을 설정합니다.',
     'Controls permissions for remote conversations.': '원격 대화의 권한을 제어합니다.',
+    'Create New Project': '새 프로젝트 생성',
+    'Create a project on this computer or remotely.': '이 컴퓨터 또는 원격에서 프로젝트를 생성합니다.',
+    "Create a project on a machine you reach over SSH. It opens in that host's own window.": 'SSH로 연결하는 머신에 프로젝트를 생성합니다. 해당 호스트의 별도 창에서 열립니다.',
+    'Customize Sidebar': '사이드바 사용자 지정',
+    'Updated': '업데이트됨',
+    'Seasonal touches': '시즌 효과',
+    'Small holiday details through Jan 1': '1월 1일까지 소소한 연말연시 디테일을 표시합니다',
+    'API Keys': 'API 키',
+    'API Key': 'API 키',
+    'Gemini API Key': 'Gemini API 키',
+    'Change...': '변경...',
+    'Change…': '변경...',
+    'Select a folder.': '폴더를 선택합니다.',
+    'Select a folder': '폴더 선택',
+    'Status': '상태',
+    'Last Updated': '최근 업데이트',
+    'Archived Only': '보관된 항목만',
+    'None': '없음',
+    'Auto Pin': '자동 고정',
+    'Any time': '전체 기간',
+    'Show Automations': '자동화 표시',
+    'Show Plugins': '플러그인 표시',
+    'Mark All as Read': '모두 읽음으로 표시',
+    'Project + Worktree': '프로젝트 + 워크트리',
+    'Worktree': '워크트리',
+    'Upload to Agent': '에이전트에 업로드',
+    'Mark Unread': '읽지 않음으로 표시',
+    'Mark Read': '읽음으로 표시',
+    'Mark as Unread': '읽지 않음으로 표시',
+    'Mark as Read': '읽음으로 표시',
+    'Fork in Current Folder': '현재 폴더에서 분기',
+    'Fork in New Worktree': '새 워크트리에서 분기',
+    'Are you sure you want to delete this conversation? This action cannot be undone.': '이 대화를 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.',
   };
 
   const BUILTIN_PLACEHOLDERS = {
@@ -131,6 +164,8 @@
     'Search shortcuts…': '단축키 검색...',
     'Search or enter a URL': '검색 또는 URL 입력',
     'Search or enter a URL...': '검색 또는 URL 입력...',
+    'Enter API key': 'API 키 입력',
+    'Enter API key...': 'API 키 입력...',
     'Filter...': '필터...',
     'Type a message...': '메시지를 입력하세요...',
   };
@@ -390,6 +425,19 @@
       replacer: (_, n, unit) => `${formatTimeKo(n + ' ' + unit)} 전`,
     },
     {
+      regex: /^Updated\s+(just now|today|yesterday|어제|오늘|방금\s*전|\d+\s*(?:초|분|시간|일|주|개월)\s*전|(?:오전|오후)\s*\d{1,2}:\d{2}(?::\d{2})?|\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AP]M)?|\d{4}[./-]\s*\d{1,2}[./-]\s*\d{1,2}\.?|\d{1,2}월\s*\d{1,2}일|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2}(?:,\s*\d{4})?|\d+\s*(?:[smhdw]|seconds?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?)\s*ago)$/i,
+      replacer: (_, rawTime) => {
+        const t = rawTime.trim();
+        if (/^just now$/i.test(t)) return '방금 업데이트됨';
+        if (/^today$/i.test(t)) return '오늘 업데이트됨';
+        if (/^yesterday$/i.test(t)) return '어제 업데이트됨';
+        if (/^(?:어제|오늘|방금\s*전|\d+\s*(?:초|분|시간|일|주|개월)\s*전)$/.test(t)) return `${t} 업데이트됨`;
+        const agoMatch = /^(\d+)\s*([smhdw]|seconds?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?)\s*ago$/i.exec(t);
+        if (agoMatch) return `${formatTimeKo(agoMatch[1] + ' ' + agoMatch[2])} 전 업데이트됨`;
+        return `업데이트: ${t}`;
+      },
+    },
+    {
       regex: /^(\d+)\s+tools?$/i,
       replacer: (_, n) => `도구 ${n}개`,
     },
@@ -494,6 +542,10 @@
     {
       regex: /^Visit\s+(?:Legal Help|법적 도움말)\s+to ask for content changes for legal reasons\.?$/i,
       replacer: () => '법적 도움말에서 법적 사유에 따른 콘텐츠 변경을 요청할 수 있습니다.',
+    },
+    {
+      regex: /^(?:Add|추가)\s+(?:your Google AI Studio key|Google AI Studio 키)\s+to use Gemini models at API pricing for chats on this computer\.?$/i,
+      replacer: () => 'Google AI Studio 키를 추가하여 이 컴퓨터의 채팅에서 API 요금으로 Gemini 모델을 사용할 수 있습니다.',
     },
     // Marketplace dynamic patterns
     {
@@ -1989,6 +2041,39 @@
     return Boolean(parent.closest('[contenteditable="true"], input, textarea'));
   }
 
+  function isStreamedProseToken(node, parent) {
+    if (!parent || !parent.parentElement) return false;
+    if (
+      parent.closest &&
+      parent.closest(
+        'button, a, nav, aside, header, [role="button"], [role="menuitem"], [role="menu"], [role="tab"], [role="tablist"], [role="listbox"], [role="option"], [role="toolbar"]'
+      )
+    ) {
+      return false;
+    }
+    const inlineTagRe = /^(?:SPAN|EM|STRONG|B|I)$/;
+    const container = inlineTagRe.test(parent.tagName) ? parent.parentElement : parent;
+    if (!container || !container.childNodes || container.childNodes.length < 5) return false;
+
+    let inlineTokenCount = 0;
+    for (let i = 0; i < container.childNodes.length; i++) {
+      const c = container.childNodes[i];
+      if (c.nodeType === 3) {
+        if (c.nodeValue && c.nodeValue.trim()) inlineTokenCount++;
+      } else if (c.nodeType === 1 && inlineTagRe.test(c.tagName) && !c.hasAttribute('role')) {
+        if (c.textContent && c.textContent.trim()) inlineTokenCount++;
+      }
+    }
+    if (inlineTokenCount < 5) return false;
+
+    const full = (container.textContent || '').replace(/\s+/g, ' ').trim();
+    if (full.length < 40) return false;
+    if (full.split(' ').length < 7) return false;
+
+    const nodeText = (node.nodeValue || '').trim();
+    return nodeText.length > 0 && nodeText.length < full.length * 0.5;
+  }
+
   function setTextNodeTranslated(node, next) {
     const raw = node.nodeValue;
     if (raw === next) return;
@@ -2209,7 +2294,7 @@
       const c = el.childNodes[i];
       if (
         c.nodeType === 3 &&
-        /^\s*(?:Visit\s*$|to ask for content changes for legal reasons\.?|Send feedback as\b)/i.test(c.nodeValue || '')
+        /^\s*(?:Visit\s*$|to ask for content changes for legal reasons\.?|Send feedback as\b|to use Gemini models at API pricing for chats on this computer\.?)/i.test(c.nodeValue || '')
       ) {
         return true;
       }
@@ -2262,6 +2347,21 @@
           setTextNodeTranslated(n, '');
         } else if (i === nodes.length - 1 && !/계정으로 피드백 보내기/.test(orig)) {
           setTextNodeTranslated(n, `${orig.trim()} 계정으로 피드백 보내기`);
+        }
+      }
+      return true;
+    }
+
+    if (/^(?:Add|추가)\s+(?:your Google AI Studio key|Google AI Studio 키)\s+to use Gemini models at API pricing for chats on this computer\.?$/i.test(fullText)) {
+      for (let i = 0; i < nodes.length; i++) {
+        const n = nodes[i];
+        const orig = origTexts[i];
+        if (/^\s*(?:Add|추가)\s*$/i.test(orig)) {
+          setTextNodeTranslated(n, '');
+        } else if (/^\s*your Google AI Studio key\s*$/i.test(orig)) {
+          setTextNodeTranslated(n, 'Google AI Studio 키');
+        } else if (/^\s*to use Gemini models at API pricing for chats on this computer\.?\s*$/i.test(orig)) {
+          setTextNodeTranslated(n, '를 추가하여 이 컴퓨터의 채팅에서 API 요금으로 Gemini 모델을 사용할 수 있습니다.');
         }
       }
       return true;
@@ -2323,6 +2423,8 @@
     } else if (parent.parentElement && hasDirectFeedbackCompoundText(parent.parentElement)) {
       if (translateCompoundFeedbackElement(parent.parentElement)) return;
     }
+
+    if (isStreamedProseToken(node, parent)) return;
 
     // Avoid translating conversation list titles with open-ended verb rules; allow in main workspace/activity UI
     const allowVerbs = !(parent.closest && parent.closest('aside, nav'));

@@ -49,7 +49,7 @@ function Read-WatcherConfig {
         mode            = "korean"
         showUsageWidget = $true
         autoRepatch     = $true
-        patchVersion    = "1.4.4"
+        patchVersion    = "1.4.5"
     }
     if (-not (Test-Path $ConfigPath)) { return $cfg }
     try {
@@ -81,6 +81,7 @@ function Invoke-NodeRun {
     $psi.StandardErrorEncoding = [System.Text.Encoding]::UTF8
     if (-not $nodeCmd) {
         $psi.EnvironmentVariables["ELECTRON_RUN_AS_NODE"] = "1"
+        $psi.EnvironmentVariables["ELECTRON_NO_ASAR"] = "1"
     }
 
     $proc = [System.Diagnostics.Process]::Start($psi)

@@ -1,7 +1,7 @@
 {
   "mode": "korean",
   "showUsageWidget": true,
-  "patchVersion": "1.4.4",
+  "patchVersion": "1.4.5",
   "exact": {
     "File": "파일",
     "Edit": "편집",
@@ -1382,7 +1382,43 @@
     "Search or enter a URL...": "검색 또는 URL 입력...",
     "Permissions": "권한",
     "Configure what the agent can do in local and remote conversations.": "로컬 및 원격 대화에서 에이전트가 수행할 수 있는 작업을 설정합니다.",
-    "Controls permissions for remote conversations.": "원격 대화의 권한을 제어합니다."
+    "Controls permissions for remote conversations.": "원격 대화의 권한을 제어합니다.",
+    "Create New Project": "새 프로젝트 생성",
+    "Create a project on this computer or remotely.": "이 컴퓨터 또는 원격에서 프로젝트를 생성합니다.",
+    "Create a project on a machine you reach over SSH. It opens in that host's own window.": "SSH로 연결하는 머신에 프로젝트를 생성합니다. 해당 호스트의 별도 창에서 열립니다.",
+    "Customize Sidebar": "사이드바 사용자 지정",
+    "Updated": "업데이트됨",
+    "Seasonal touches": "시즌 효과",
+    "Small holiday details through Jan 1": "1월 1일까지 소소한 연말연시 디테일을 표시합니다",
+    "API Keys": "API 키",
+    "API Key": "API 키",
+    "Gemini API Key": "Gemini API 키",
+    "Change...": "변경...",
+    "Change…": "변경...",
+    "Select a folder.": "폴더를 선택합니다.",
+    "Select a folder": "폴더 선택",
+    "Status": "상태",
+    "Last Updated": "최근 업데이트",
+    "Archived Only": "보관된 항목만",
+    "None": "없음",
+    "Auto Pin": "자동 고정",
+    "Any time": "전체 기간",
+    "Show Automations": "자동화 표시",
+    "Show Plugins": "플러그인 표시",
+    "Project + Worktree": "프로젝트 + 워크트리",
+    "Worktree": "워크트리",
+    "Upload to Agent": "에이전트에 업로드",
+    "Last 24 hours": "최근 24시간",
+    "Past 24 hours": "최근 24시간",
+    "Past 7 days": "최근 7일",
+    "Past 30 days": "최근 30일",
+    "Mark Unread": "읽지 않음으로 표시",
+    "Mark Read": "읽음으로 표시",
+    "Mark as Unread": "읽지 않음으로 표시",
+    "Mark as Read": "읽음으로 표시",
+    "Fork in Current Folder": "현재 폴더에서 분기",
+    "Fork in New Worktree": "새 워크트리에서 분기",
+    "Are you sure you want to delete this conversation? This action cannot be undone.": "이 대화를 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다."
   },
   "placeholders": {
     "Ask a question, describe a task, or use / for commands": "질문하거나 작업을 설명하세요 (명령어: /)",
@@ -1438,6 +1474,8 @@
     "Search shortcuts...": "단축키 검색...",
     "Search shortcuts…": "단축키 검색...",
     "Search or enter a URL": "검색 또는 URL 입력",
-    "Search or enter a URL...": "검색 또는 URL 입력..."
+    "Search or enter a URL...": "검색 또는 URL 입력...",
+    "Enter API key": "API 키 입력",
+    "Enter API key...": "API 키 입력..."
   }
 }

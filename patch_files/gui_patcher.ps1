@@ -12,7 +12,7 @@ try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 } catch {}
 
-$PatchAppVersion = "1.4.4"
+$PatchAppVersion = "1.4.5"
 $GitHubRepo      = "cordmin/Hantigravity"
 $ReleaseApiUrl   = "https://api.github.com/repos/$GitHubRepo/releases/latest"
 $script:IsPostUpdate = [bool]$PostUpdate
@@ -61,6 +61,7 @@ function Invoke-PatcherCapture {
     $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
     if (-not $nodeCmd) {
         $psi.EnvironmentVariables["ELECTRON_RUN_AS_NODE"] = "1"
+        $psi.EnvironmentVariables["ELECTRON_NO_ASAR"] = "1"
     }
 
     $proc = [System.Diagnostics.Process]::Start($psi)
@@ -85,6 +86,7 @@ function Invoke-PatcherRun {
     $psi.StandardErrorEncoding = [System.Text.Encoding]::UTF8
     if (-not $nodeCmd) {
         $psi.EnvironmentVariables["ELECTRON_RUN_AS_NODE"] = "1"
+        $psi.EnvironmentVariables["ELECTRON_NO_ASAR"] = "1"
     }
 
     $proc = [System.Diagnostics.Process]::Start($psi)

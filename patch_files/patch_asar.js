@@ -1,5 +1,9 @@
 'use strict';
 
+if (typeof process !== 'undefined') {
+  process.noAsar = true;
+}
+
 /**
  * Antigravity Dynamic Korean Localization ASAR Patcher (v3.1)
  *
@@ -353,8 +357,120 @@ function patchMenuJs(code) {
   return patched;
 }
 
+function buildNotificationHelper() {
+  return `
+    if (!global.__agTranslateNotificationOptions) {
+        const __agNotifExact = {
+            'An agent needs your confirmation': '에이전트가 확인을 요청하고 있습니다',
+            'An agent needs your permission': '에이전트가 권한 승인을 요청하고 있습니다',
+            'Agent finished': '에이전트 작업 완료',
+            'Agent needs your input': '에이전트가 입력을 기다리고 있습니다',
+            'Agent needs your attention': '에이전트가 확인을 요청하고 있습니다',
+            'Agent needs your approval': '에이전트가 승인을 요청하고 있습니다',
+            'Agent needs confirmation': '에이전트가 확인을 요청하고 있습니다',
+            'Agent needs permission': '에이전트가 권한 승인을 요청하고 있습니다',
+            'Agent needs input': '에이전트가 입력을 기다리고 있습니다',
+            'Agent needs attention': '에이전트가 확인을 요청하고 있습니다',
+            'Agent needs approval': '에이전트가 승인을 요청하고 있습니다',
+            'Action needed': '사용자 확인 필요',
+            'Action required': '사용자 확인 필요',
+            'Input needed': '입력 필요',
+            'Input required': '입력 필요',
+            'Approval needed': '승인 필요',
+            'Approval required': '승인 필요',
+            'Permission required': '권한 승인 필요',
+            'Waiting for your input': '사용자 입력 대기 중',
+            'Waiting for your approval': '사용자 승인 대기 중',
+            'Waiting for input': '입력 대기 중',
+            'Waiting for approval': '승인 대기 중',
+            'Agent stopped': '에이전트 중지됨',
+            'Agent failed': '에이전트 오류 발생',
+            'Agent encountered an error': '에이전트 오류 발생',
+            'Agent terminated due to error': '오류로 인해 에이전트가 종료되었습니다',
+            'Task completed': '작업 완료',
+            'Task finished': '작업 완료',
+            'Update Ready': '업데이트 준비 완료',
+            'Update Available': '업데이트 가능',
+        };
+        const __agNotifPrefixes = [
+            ['Agent finished: ', '에이전트 작업 완료: '],
+            ['Agent needs your input: ', '에이전트 입력 대기: '],
+            ['Agent needs your attention: ', '에이전트 확인 필요: '],
+            ['Agent needs your approval: ', '에이전트 승인 필요: '],
+            ['Agent needs your confirmation: ', '에이전트 확인 필요: '],
+            ['Agent needs your permission: ', '에이전트 권한 필요: '],
+            ['Agent needs input: ', '에이전트 입력 대기: '],
+            ['Agent needs attention: ', '에이전트 확인 필요: '],
+            ['Agent needs approval: ', '에이전트 승인 필요: '],
+            ['Agent needs confirmation: ', '에이전트 확인 필요: '],
+            ['Agent needs permission: ', '에이전트 권한 필요: '],
+            ['Action needed: ', '확인 필요: '],
+            ['Action required: ', '확인 필요: '],
+            ['Approval needed: ', '승인 필요: '],
+            ['Approval required: ', '승인 필요: '],
+            ['Input needed: ', '입력 필요: '],
+            ['Input required: ', '입력 필요: '],
+            ['Permission required: ', '권한 필요: '],
+            ['Waiting for your input: ', '입력 대기 중: '],
+            ['Waiting for your approval: ', '승인 대기 중: '],
+            ['Waiting for input: ', '입력 대기 중: '],
+            ['Waiting for approval: ', '승인 대기 중: '],
+            ['Agent stopped: ', '에이전트 중지됨: '],
+            ['Agent failed: ', '에이전트 오류: '],
+            ['Agent error: ', '에이전트 오류: '],
+            ['Task completed: ', '작업 완료: '],
+            ['Task finished: ', '작업 완료: '],
+        ];
+        const __agTranslateNotificationText = (text, exactMap) => {
+            if (typeof text !== 'string' || !text) return text;
+            const trimmed = text.trim();
+            if (Object.prototype.hasOwnProperty.call(__agNotifExact, trimmed)) {
+                return __agNotifExact[trimmed];
+            }
+            if (exactMap && Object.prototype.hasOwnProperty.call(exactMap, trimmed)) {
+                return exactMap[trimmed];
+            }
+            for (const [enPrefix, koPrefix] of __agNotifPrefixes) {
+                if (text.startsWith(enPrefix)) {
+                    const rest = text.slice(enPrefix.length);
+                    const translatedRest = (exactMap && Object.prototype.hasOwnProperty.call(exactMap, rest))
+                        ? exactMap[rest]
+                        : rest;
+                    return koPrefix + translatedRest;
+                }
+            }
+            return text;
+        };
+        global.__agTranslateNotificationOptions = function (opts) {
+            if (!opts || typeof opts !== 'object') return opts;
+            try {
+                const payload = __agLoadScriptAndDict();
+                const mode = global.__agLangModeOverride || (payload && payload.mode) || 'korean';
+                if (mode === 'off') return opts;
+                const exactMap = payload && payload.dict && payload.dict.exact ? payload.dict.exact : null;
+                const copy = Object.assign({}, opts);
+                if (typeof copy.title === 'string') {
+                    copy.title = __agTranslateNotificationText(copy.title, exactMap);
+                }
+                if (typeof copy.body === 'string') {
+                    copy.body = __agTranslateNotificationText(copy.body, exactMap);
+                }
+                return copy;
+            } catch (_e) {
+                return opts;
+            }
+        };
+    }`;
+}
+
 function patchUtilsJs(code) {
   if (code.includes(PATCH_MARKER)) {
+    if (!code.includes('__agTranslateNotificationOptions')) {
+      const injectAnchor = 'const __agInjectKoreanUi = (targetContents) => {';
+      if (code.includes(injectAnchor)) {
+        return code.replace(injectAnchor, buildNotificationHelper().trimStart() + '\n\n    ' + injectAnchor);
+      }
+    }
     return code;
   }
 
@@ -574,6 +690,7 @@ function patchUtilsJs(code) {
             }
         } catch (_e) {}
     }
+${buildNotificationHelper()}
 
     const __agInjectKoreanUi = (targetContents) => {
         if (!targetContents || targetContents.isDestroyed?.()) return;
@@ -768,6 +885,40 @@ function __agIsUpdaterKorean() {
   return patched + '\n' + updaterHelper;
 }
 
+function patchIpcHandlersJs(code) {
+  if (code.includes(PATCH_MARKER)) {
+    return code;
+  }
+
+  const notifRegex = /new electron_1\.Notification\(\{([\s\S]*?)\}\);/;
+  if (!notifRegex.test(code)) {
+    return code;
+  }
+
+  const patched = code.replace(
+    notifRegex,
+    `/* ${PATCH_MARKER} */ new electron_1.Notification(typeof global.__agTranslateNotificationOptions === 'function' ? global.__agTranslateNotificationOptions({$1}) : {$1});`
+  );
+  return patched;
+}
+
+function patchComputerTrayJs(code) {
+  if (code.includes(PATCH_MARKER)) {
+    return code;
+  }
+
+  const notifRegex = /new electron_1\.Notification\(\{([\s\S]*?)\}\);/;
+  if (!notifRegex.test(code)) {
+    return code;
+  }
+
+  const patched = code.replace(
+    notifRegex,
+    `/* ${PATCH_MARKER} */ new electron_1.Notification(typeof global.__agTranslateNotificationOptions === 'function' ? global.__agTranslateNotificationOptions({$1}) : {$1});`
+  );
+  return patched;
+}
+
 function validateJsSyntax(filename, code) {
   try {
     new vm.Script(code, { filename });
@@ -830,6 +981,8 @@ function main() {
   const preloadBuf = readAsarFile(asar, 'dist/preload.js');
   const trayBuf = readAsarFile(asar, 'dist/tray.js');
   const updaterBuf = readAsarFile(asar, 'dist/updater.js');
+  const ipcHandlersBuf = readAsarFile(asar, 'dist/ipcHandlers.js');
+  const computerTrayBuf = readAsarFile(asar, 'dist/computer/computerTray.js');
 
   if (!menuBuf || !utilsBuf) {
     throw new Error('Required files (dist/menu.js or dist/utils.js) not found inside app.asar');
@@ -840,12 +993,16 @@ function main() {
   const patchedPreload = preloadBuf ? patchPreloadJs(preloadBuf.toString('utf8')) : null;
   const patchedTray = trayBuf ? patchTrayJs(trayBuf.toString('utf8')) : null;
   const patchedUpdater = updaterBuf ? patchUpdaterJs(updaterBuf.toString('utf8')) : null;
+  const patchedIpcHandlers = ipcHandlersBuf ? patchIpcHandlersJs(ipcHandlersBuf.toString('utf8')) : null;
+  const patchedComputerTray = computerTrayBuf ? patchComputerTrayJs(computerTrayBuf.toString('utf8')) : null;
 
   validateJsSyntax('dist/menu.js', patchedMenu);
   validateJsSyntax('dist/utils.js', patchedUtils);
   if (patchedPreload) validateJsSyntax('dist/preload.js', patchedPreload);
   if (patchedTray) validateJsSyntax('dist/tray.js', patchedTray);
   if (patchedUpdater) validateJsSyntax('dist/updater.js', patchedUpdater);
+  if (patchedIpcHandlers) validateJsSyntax('dist/ipcHandlers.js', patchedIpcHandlers);
+  if (patchedComputerTray) validateJsSyntax('dist/computer/computerTray.js', patchedComputerTray);
 
   const overrides = {
     'dist/menu.js': Buffer.from(patchedMenu, 'utf8'),
@@ -859,6 +1016,12 @@ function main() {
   }
   if (patchedUpdater) {
     overrides['dist/updater.js'] = Buffer.from(patchedUpdater, 'utf8');
+  }
+  if (patchedIpcHandlers) {
+    overrides['dist/ipcHandlers.js'] = Buffer.from(patchedIpcHandlers, 'utf8');
+  }
+  if (patchedComputerTray) {
+    overrides['dist/computer/computerTray.js'] = Buffer.from(patchedComputerTray, 'utf8');
   }
   if (injectorPath && fs.existsSync(injectorPath)) {
     overrides['dist/standalone_injector.js'] = fs.readFileSync(injectorPath);
@@ -883,4 +1046,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { readAsar, readAsarFile, writeAsar, patchMenuJs, patchUtilsJs, patchPreloadJs, patchTrayJs, patchUpdaterJs };
+module.exports = { readAsar, readAsarFile, writeAsar, patchMenuJs, patchUtilsJs, patchPreloadJs, patchTrayJs, patchUpdaterJs, patchIpcHandlersJs, patchComputerTrayJs };
