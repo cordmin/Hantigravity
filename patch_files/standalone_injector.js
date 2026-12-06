@@ -153,6 +153,38 @@
     'Fork in Current Folder': '현재 폴더에서 분기',
     'Fork in New Worktree': '새 워크트리에서 분기',
     'Are you sure you want to delete this conversation? This action cannot be undone.': '이 대화를 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.',
+    'Project already exists': '프로젝트가 이미 존재합니다',
+    'Create New': '새로 만들기',
+    'Use Existing': '기존 항목 사용',
+    'already exists for this folder. Would you like to continue using it or make a new one?': '프로젝트가 이 폴더에 이미 존재합니다. 기존 프로젝트를 계속 사용하시겠습니까, 아니면 새 프로젝트를 만드시겠습니까?',
+    'Automatically pin conversations when you send a message. Unpin as needed to keep your Pinned list focused.': '메시지를 보내면 대화를 자동으로 고정합니다. 고정 목록을 깔끔하게 유지하려면 필요에 따라 고정을 해제하세요.',
+    'Repo': '저장소',
+    'Configure global network secrets and environment variables for your remote environments.': '원격 환경에서 사용할 전역 네트워크 보안 키와 환경 변수를 설정합니다.',
+    'Network secrets': '네트워크 보안 키',
+    '+ Add secret': '+ 보안 키 추가',
+    'Add secret': '보안 키 추가',
+    'Never exposed inside your environment. Injected by the proxy only on requests to allowed hosts.': '환경 내부에는 노출되지 않으며, 허용된 호스트로의 요청에만 프록시를 통해 주입됩니다.',
+    'No global network secrets saved yet.': '저장된 전역 네트워크 보안 키가 아직 없습니다.',
+    'No project network secrets saved yet.': '저장된 프로젝트 네트워크 보안 키가 아직 없습니다.',
+    'No network secrets saved yet.': '저장된 네트워크 보안 키가 아직 없습니다.',
+    'Environment variables': '환경 변수',
+    '+ Add variable': '+ 변수 추가',
+    'Add variable': '변수 추가',
+    'Available directly inside your environment. Code running in the environment can read these values.': '환경 내부에서 직접 사용할 수 있으며, 환경에서 실행되는 코드가 이 값을 읽을 수 있습니다.',
+    'No global environment variables saved yet.': '저장된 전역 환경 변수가 아직 없습니다.',
+    'No project environment variables saved yet.': '저장된 프로젝트 환경 변수가 아직 없습니다.',
+    'No environment variables saved yet.': '저장된 환경 변수가 아직 없습니다.',
+    'Welcome to Antigravity!': 'Antigravity에 오신 것을 환영합니다!',
+    'Welcome to Antigravity': 'Antigravity에 오신 것을 환영합니다',
+    'Copy sign-in link': '로그인 링크 복사',
+    'Trouble signing in? Enter authorization code': '로그인에 문제가 있나요? 인증 코드 입력',
+    'Use Business Account': '비즈니스 계정 사용',
+    'Having trouble signing in?': '로그인에 문제가 있나요?',
+    'There was an unexpected issue setting up your account.': '계정을 설정하는 중 예기치 않은 문제가 발생했습니다.',
+    'Continue with different account': '다른 계정으로 계속',
+    'Invalid Media': '잘못된 미디어',
+    'Maximum number of attachments reached': '최대 첨부 파일 개수에 도달했습니다',
+    'Maximum number of attachments reached.': '최대 첨부 파일 개수에 도달했습니다.',
   };
 
   const BUILTIN_PLACEHOLDERS = {
@@ -546,6 +578,19 @@
     {
       regex: /^(?:Add|추가)\s+(?:your Google AI Studio key|Google AI Studio 키)\s+to use Gemini models at API pricing for chats on this computer\.?$/i,
       replacer: () => 'Google AI Studio 키를 추가하여 이 컴퓨터의 채팅에서 API 요금으로 Gemini 모델을 사용할 수 있습니다.',
+    },
+    {
+      regex: /^(?:Project|프로젝트)\s+(.+?)\s+already exists for this folder\.\s*Would you like to continue using it or make a new one\??$/i,
+      replacer: (_, name) => `이 폴더에 ${name.trim()} 프로젝트가 이미 존재합니다. 기존 프로젝트를 계속 사용하시겠습니까, 아니면 새 프로젝트를 만드시겠습니까?`,
+    },
+    // Network / DNS error dynamic patterns
+    {
+      regex: /^(?:failed to get load code assist response:\s*)?(?:Get|Post|Put|Delete|Patch|Head)\s+"([^"]+)":\s*dial tcp:\s*lookup\s+([^:\s]+):\s*(?:getaddrinfow:\s*The requested name is valid, but no data of the requested type was found\.?|no such host\.?)$/i,
+      replacer: (_, _url, host) => `서버(${host})에 연결할 수 없습니다. 인터넷 연결 또는 DNS 설정을 확인해 주세요.`,
+    },
+    {
+      regex: /^failed to get load code assist response:\s*(.+)$/i,
+      replacer: (_, detail) => `코드 어시스트 응답을 불러오지 못했습니다: ${detail}`,
     },
     // Marketplace dynamic patterns
     {
@@ -2294,7 +2339,7 @@
       const c = el.childNodes[i];
       if (
         c.nodeType === 3 &&
-        /^\s*(?:Visit\s*$|to ask for content changes for legal reasons\.?|Send feedback as\b|to use Gemini models at API pricing for chats on this computer\.?)/i.test(c.nodeValue || '')
+        /^\s*(?:Visit\s*$|to ask for content changes for legal reasons\.?|Send feedback as\b|to use Gemini models at API pricing for chats on this computer\.?|already exists for this folder\.\s*Would you like to continue using it or make a new one\??)/i.test(c.nodeValue || '')
       ) {
         return true;
       }
@@ -2362,6 +2407,19 @@
           setTextNodeTranslated(n, 'Google AI Studio 키');
         } else if (/^\s*to use Gemini models at API pricing for chats on this computer\.?\s*$/i.test(orig)) {
           setTextNodeTranslated(n, '를 추가하여 이 컴퓨터의 채팅에서 API 요금으로 Gemini 모델을 사용할 수 있습니다.');
+        }
+      }
+      return true;
+    }
+
+    if (/^(?:Project|프로젝트)\s+.+?\s+already exists for this folder\.\s*Would you like to continue using it or make a new one\??$/i.test(fullText)) {
+      for (let i = 0; i < nodes.length; i++) {
+        const n = nodes[i];
+        const orig = origTexts[i];
+        if (/^\s*(?:Project|프로젝트)\s*$/i.test(orig)) {
+          setTextNodeTranslated(n, '이 폴더에 ');
+        } else if (/^\s*already exists for this folder\.\s*Would you like to continue using it or make a new one\??\s*$/i.test(orig)) {
+          setTextNodeTranslated(n, ' 프로젝트가 이미 존재합니다. 기존 프로젝트를 계속 사용하시겠습니까, 아니면 새 프로젝트를 만드시겠습니까?');
         }
       }
       return true;
