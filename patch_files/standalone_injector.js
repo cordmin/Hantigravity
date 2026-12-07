@@ -126,6 +126,10 @@
     'Customize Sidebar': '사이드바 사용자 지정',
     'Updated': '업데이트됨',
     'Seasonal touches': '시즌 효과',
+    'Hide Seasonal Touches': '시즌 효과 숨기기',
+    'Show Seasonal Touches': '시즌 효과 표시',
+    'Hide snow': '눈 숨기기',
+    'Show snow': '눈 표시',
     'Small holiday details through Jan 1': '1월 1일까지 소소한 연말연시 디테일을 표시합니다',
     'API Keys': 'API 키',
     'API Key': 'API 키',
@@ -136,6 +140,8 @@
     'Select a folder': '폴더 선택',
     'Status': '상태',
     'Last Updated': '최근 업데이트',
+    'Last Prompt': '최근 프롬프트',
+    'Manual Order': '수동 정렬',
     'Archived Only': '보관된 항목만',
     'None': '없음',
     'Auto Pin': '자동 고정',
@@ -152,6 +158,9 @@
     'Mark as Read': '읽음으로 표시',
     'Fork in Current Folder': '현재 폴더에서 분기',
     'Fork in New Worktree': '새 워크트리에서 분기',
+    'Fork in New Git Worktree': '새 Git 워크트리에서 분기',
+    'Settings for conversations outside of projects.': '프로젝트 외 대화에 대한 설정입니다.',
+    'Settings for conversations outside of projects': '프로젝트 외 대화에 대한 설정',
     'Are you sure you want to delete this conversation? This action cannot be undone.': '이 대화를 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.',
     'Project already exists': '프로젝트가 이미 존재합니다',
     'Create New': '새로 만들기',
@@ -185,6 +194,27 @@
     'Invalid Media': '잘못된 미디어',
     'Maximum number of attachments reached': '최대 첨부 파일 개수에 도달했습니다',
     'Maximum number of attachments reached.': '최대 첨부 파일 개수에 도달했습니다.',
+    'Start Voice mode': '음성 모드 시작',
+    'Stop Voice mode': '음성 모드 중지',
+    'End Voice mode': '음성 모드 종료',
+    'Record Audio': '음성 녹음',
+    'Record Audio Ctrl+M': '음성 녹음 Ctrl+M',
+    'Permissions cannot be changed while the agent is running': '에이전트가 실행 중일 때는 권한을 변경할 수 없습니다',
+    'Permissions cannot be changed while the agent is running.': '에이전트가 실행 중일 때는 권한을 변경할 수 없습니다.',
+    'Applies to /btw and messages sent after this turn': '/btw 및 이번 턴 이후에 보내는 메시지에 적용됩니다',
+    'Applies to /btw and messages sent after this turn.': '/btw 및 이번 턴 이후에 보내는 메시지에 적용됩니다.',
+    'Higher limits on AI Ultra': 'AI Ultra에서 더 높은 한도 제공',
+    'Upgrade to AI Ultra': 'AI Ultra로 업그레이드',
+    'Offloads routine steps to a faster executor. Same quality, fewer tokens used.': '반복적인 단계를 더 빠른 실행기에 위임합니다. 동일한 품질로 토큰 사용량을 줄입니다.',
+    'For most deep reasoning and complex problems': '대부분의 심층 추론 및 복잡한 문제에 적합',
+    'For most deep reasoning and complex problems.': '대부분의 심층 추론 및 복잡한 문제에 적합합니다.',
+    'For your hardest, long-horizon tasks': '가장 어려운 장기 작업에 적합',
+    'For your hardest, long-horizon tasks.': '가장 어려운 장기 작업에 적합합니다.',
+    'Controls how much time and quota the model spends reasoning before responding. Higher effort improves accuracy on hard problems, at the cost of slower responses and higher quota use.': '모델이 응답하기 전에 추론에 사용하는 시간과 할당량을 제어합니다. 수준이 높을수록 어려운 문제의 정확도가 향상되지만 응답 속도가 느려지고 할당량 사용이 늘어납니다.',
+    'Select Project': '프로젝트 선택',
+    'Work in a New Worktree': '새 워크트리에서 작업',
+    'Keeps your checkout untouched': '현재 체크아웃을 그대로 유지합니다',
+    'Keeps your checkout untouched.': '현재 체크아웃을 그대로 유지합니다.',
   };
 
   const BUILTIN_PLACEHOLDERS = {
@@ -255,6 +285,8 @@
     if (!str) return '';
     return str
       .replace(/<\s*1\s*m\b/gi, '1분 이내')
+      .replace(/(\d+)\s*months?/gi, '$1개월')
+      .replace(/(\d+)\s*mo\b/gi, '$1개월')
       .replace(/(\d+)\s*weeks?/gi, '$1주')
       .replace(/(\d+)\s*days?/gi, '$1일')
       .replace(/(\d+)\s*hours?/gi, '$1시간')
@@ -263,10 +295,11 @@
       .replace(/(\d+)\s*mins?/gi, '$1분')
       .replace(/(\d+)\s*seconds?/gi, '$1초')
       .replace(/(\d+)\s*secs?/gi, '$1초')
-      .replace(/(\d+)d\b/gi, '$1일')
-      .replace(/(\d+)h\b/gi, '$1시간')
-      .replace(/(\d+)m\b/gi, '$1분')
-      .replace(/(\d+)s\b/gi, '$1초')
+      .replace(/(\d+)\s*w\b/gi, '$1주')
+      .replace(/(\d+)\s*d\b/gi, '$1일')
+      .replace(/(\d+)\s*h\b/gi, '$1시간')
+      .replace(/(\d+)\s*m\b/gi, '$1분')
+      .replace(/(\d+)\s*s\b/gi, '$1초')
       .replace(/,\s*/g, ' ')
       .replace(/\band\b/gi, '')
       .replace(/\s{2,}/g, ' ')
@@ -401,6 +434,14 @@
       replacer: (_, time) => `${formatTimeKo(time)} 동안 생각하는 중`,
     },
     {
+      regex: /^Worked for (.*?)$/i,
+      replacer: (_, time) => `${formatTimeKo(time)} 동안 작업함`,
+    },
+    {
+      regex: /^Working for (.*?)$/i,
+      replacer: (_, time) => `${formatTimeKo(time)} 동안 작업 중`,
+    },
+    {
       regex: /^See all\s*\((\d+)\)$/i,
       replacer: (_, n) => `모두 보기 (${n})`,
     },
@@ -453,8 +494,45 @@
       replacer: () => '실행 중인 에이전트 없음',
     },
     {
-      regex: /^(\d+)\s+(seconds?|minutes?|hours?|days?|weeks?|months?)\s+ago$/i,
-      replacer: (_, n, unit) => `${formatTimeKo(n + ' ' + unit)} 전`,
+      regex: /^(\d+)\s*([smhdw]|mo|secs?|mins?|hrs?|seconds?|minutes?|hours?|days?|weeks?|months?)\s+ago$/i,
+      replacer: (_, n, unit) => `${formatTimeKo(n + unit)} 전`,
+    },
+    {
+      // Agent activity summary chips (e.g. "Explored files, ran command", "Edited 2 files, ran 3 commands")
+      regex: /^(?:Explored|Read|Edited|Updated|Created|Deleted|Searched|Ran|Used|Browsed|Opened|Generated|Checked|Listed|Found|Viewed|Wrote|Inspected)\b.+$/i,
+      replacer: (full) => {
+        const parts = full.split(/\s*,\s*/);
+        const mapPart = (p) => {
+          const s = p.trim();
+          let m;
+          if ((m = /^explored\s+(?:(\d+)\s+)?files?$/i.exec(s))) return m[1] ? `파일 ${m[1]}개 탐색` : '파일 탐색';
+          if ((m = /^explored\s+(?:the\s+)?codebase$/i.exec(s))) return '코드베이스 탐색';
+          if ((m = /^read\s+(?:(\d+)\s+)?files?$/i.exec(s))) return m[1] ? `파일 ${m[1]}개 읽기` : '파일 읽기';
+          if ((m = /^viewed\s+(?:(\d+)\s+)?files?$/i.exec(s))) return m[1] ? `파일 ${m[1]}개 확인` : '파일 확인';
+          if ((m = /^edited\s+(?:(\d+)\s+)?files?$/i.exec(s))) return m[1] ? `파일 ${m[1]}개 편집` : '파일 편집';
+          if ((m = /^updated\s+(?:(\d+)\s+)?files?$/i.exec(s))) return m[1] ? `파일 ${m[1]}개 수정` : '파일 수정';
+          if ((m = /^created\s+(?:(\d+)\s+)?files?$/i.exec(s))) return m[1] ? `파일 ${m[1]}개 생성` : '파일 생성';
+          if ((m = /^wrote\s+(?:(\d+)\s+)?files?$/i.exec(s))) return m[1] ? `파일 ${m[1]}개 작성` : '파일 작성';
+          if ((m = /^deleted\s+(?:(\d+)\s+)?files?$/i.exec(s))) return m[1] ? `파일 ${m[1]}개 삭제` : '파일 삭제';
+          if ((m = /^listed\s+(?:(\d+)\s+)?(?:files?|directories|folders?)$/i.exec(s))) return m[1] ? `목록 ${m[1]}개 조회` : '목록 조회';
+          if ((m = /^searched\s+(?:the\s+)?web$/i.exec(s))) return '웹 검색';
+          if ((m = /^searched\s+(?:(\d+)\s+)?(?:files?|code|codebase)$/i.exec(s))) return m[1] ? `파일 ${m[1]}개 검색` : '파일 검색';
+          if ((m = /^ran\s+(?:(\d+)\s+)?commands?$/i.exec(s))) return m[1] ? `명령어 ${m[1]}개 실행` : '명령어 실행';
+          if ((m = /^ran\s+(?:(\d+)\s+)?tests?$/i.exec(s))) return m[1] ? `테스트 ${m[1]}개 실행` : '테스트 실행';
+          if ((m = /^ran\s+(?:(\d+)\s+)?(?:sub)?agents?$/i.exec(s))) return m[1] ? `에이전트 ${m[1]}개 실행` : '에이전트 실행';
+          if ((m = /^ran\s+(?:(\d+)\s+)?workflows?$/i.exec(s))) return m[1] ? `워크플로우 ${m[1]}개 실행` : '워크플로우 실행';
+          if ((m = /^used\s+(?:(\d+)\s+)?(?:mcp\s+)?tools?$/i.exec(s))) return m[1] ? `도구 ${m[1]}개 사용` : '도구 사용';
+          if ((m = /^browsed\s+(?:the\s+)?web$/i.exec(s))) return '웹 탐색';
+          if ((m = /^opened\s+browser$/i.exec(s))) return '브라우저 열기';
+          if ((m = /^generated\s+(?:(\d+)\s+)?images?$/i.exec(s))) return m[1] ? `이미지 ${m[1]}개 생성` : '이미지 생성';
+          if ((m = /^checked\s+status$/i.exec(s))) return '상태 확인';
+          if ((m = /^inspected\s+(?:(\d+)\s+)?files?$/i.exec(s))) return m[1] ? `파일 ${m[1]}개 검사` : '파일 검사';
+          return null;
+        };
+        const mapped = parts.map(mapPart);
+        if (mapped.every(Boolean)) return mapped.join(', ');
+        return full;
+      },
     },
     {
       regex: /^Updated\s+(just now|today|yesterday|어제|오늘|방금\s*전|\d+\s*(?:초|분|시간|일|주|개월)\s*전|(?:오전|오후)\s*\d{1,2}:\d{2}(?::\d{2})?|\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AP]M)?|\d{4}[./-]\s*\d{1,2}[./-]\s*\d{1,2}\.?|\d{1,2}월\s*\d{1,2}일|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2}(?:,\s*\d{4})?|\d+\s*(?:[smhdw]|seconds?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?)\s*ago)$/i,
@@ -592,9 +670,9 @@
       regex: /^failed to get load code assist response:\s*(.+)$/i,
       replacer: (_, detail) => `코드 어시스트 응답을 불러오지 못했습니다: ${detail}`,
     },
-    // Marketplace dynamic patterns
+    // Marketplace & list dynamic patterns
     {
-      regex: /^\+?\s*See\s+(\d+)\s+more$/i,
+      regex: /^\+?\s*(?:See|Show)\s+(\d+)\s+more$/i,
       replacer: (_, n) => `${n}개 더 보기`,
     },
     {
@@ -688,7 +766,8 @@
     for (let i = 0; i < DYNAMIC_PATTERNS.length; i++) {
       const pat = DYNAMIC_PATTERNS[i];
       if (pat.regex.test(trimmed)) {
-        return trimmed.replace(pat.regex, pat.replacer);
+        const out = trimmed.replace(pat.regex, pat.replacer);
+        if (out && out !== trimmed) return out;
       }
     }
 
@@ -3397,36 +3476,71 @@
         return;
       }
 
-      const usageSec = target.closest('.ag-w-usage');
+      const usageSec = target.closest('.ag-w-usage, .ag-w-mini-bar');
       if (usageSec) {
         e.preventDefault();
         e.stopPropagation();
-        // Open Settings -> Model & Usage tab to refresh live daily + weekly quota on demand
-        const existingQuotaNav = Array.from(document.querySelectorAll('button, a, [role="button"], [role="tab"]')).find((btn) => {
-          if (btn.closest('#ag-sidebar-native-widget')) return false;
-          const t = (btn.textContent || '').trim();
-          return /^(?:Models?\s*&\s*Usage|View Usage|모델 및 사용량|사용량 보기)$/i.test(t);
-        });
-        if (existingQuotaNav) {
-          existingQuotaNav.click();
+        const MODELS_TAB_RE = /^(?:Models?|Models?\s*&\s*Usage|Usage|모델|모델 및 사용량|사용량)$/i;
+        const SIBLING_SETTINGS_TAB_RE = /^(?:General|Application|Appearance|Account|Shortcuts|Permissions|Feedback|Chat Settings|일반|앱 설정|화면 및 테마|계정|단축키|권한|피드백|채팅 설정)$/i;
+
+        const findSettingsModelsTab = () => {
+          // 1) Explicit settings nav items by data-testid
+          const byTestId = Array.from(document.querySelectorAll('[data-testid^="settings-nav-item-"]')).find((btn) => {
+            const tid = (btn.getAttribute('data-testid') || '').toLowerCase();
+            const t = (btn.textContent || '').trim();
+            return /model|usage|quota/.test(tid) || MODELS_TAB_RE.test(t);
+          });
+          if (byTestId) return byTestId;
+
+          // 2) Settings dialog tabs/buttons
+          const inDialog = Array.from(
+            document.querySelectorAll('[role="dialog"] button, [role="dialog"] a, [role="dialog"] [role="tab"], [role="dialog"] [role="button"]')
+          ).find((btn) => MODELS_TAB_RE.test((btn.textContent || '').trim()));
+          if (inDialog) return inDialog;
+
+          // 3) Full-page settings view: find a "Models" / "모델" tab sharing a nav container with other settings tabs
+          const candidates = Array.from(document.querySelectorAll('button, a, [role="tab"], [role="button"]')).filter((btn) => {
+            if (btn.closest('#ag-sidebar-native-widget')) return false;
+            return MODELS_TAB_RE.test((btn.textContent || '').trim());
+          });
+          for (const btn of candidates) {
+            const container =
+              btn.closest('nav, [role="tablist"], aside') ||
+              (btn.parentElement && btn.parentElement.parentElement) ||
+              btn.parentElement;
+            if (!container) continue;
+            const hasSettingsSibling = Array.from(container.querySelectorAll('button, a, [role="tab"], [role="button"]')).some(
+              (other) => other !== btn && SIBLING_SETTINGS_TAB_RE.test((other.textContent || '').trim())
+            );
+            if (hasSettingsSibling) return btn;
+          }
+          return null;
+        };
+
+        // If Settings is already open, jump straight to the Models tab
+        const openModelsTab = findSettingsModelsTab();
+        if (openModelsTab) {
+          openModelsTab.click();
           return;
         }
-        if (cachedSettingsBtn && cachedSettingsBtn.isConnected) {
-          cachedSettingsBtn.click();
+
+        // Open Settings and then select the Models tab
+        const settingsBtn =
+          (cachedSettingsBtn && cachedSettingsBtn.isConnected ? cachedSettingsBtn : null) ||
+          (findSidebarSettingsElement() && findSidebarSettingsElement().button);
+        if (settingsBtn && settingsBtn.isConnected) {
+          settingsBtn.click();
           let tries = 0;
-          const tryClickUsageTab = () => {
+          const tryClickModelsTab = () => {
             tries++;
-            const nav = Array.from(document.querySelectorAll('[role="dialog"] button, [role="dialog"] a, [data-testid^="settings-nav-item-"]')).find((btn) => {
-              const t = (btn.textContent || '').trim();
-              return /^(?:Models?\s*&\s*Usage|Usage|모델 및 사용량|사용량)$/i.test(t);
-            });
+            const nav = findSettingsModelsTab();
             if (nav) {
               nav.click();
-            } else if (tries < 10) {
-              setTimeout(tryClickUsageTab, 80);
+            } else if (tries < 15) {
+              setTimeout(tryClickModelsTab, 80);
             }
           };
-          setTimeout(tryClickUsageTab, 80);
+          setTimeout(tryClickModelsTab, 80);
         }
       }
     });

@@ -322,6 +322,91 @@ global.__agRefreshAppMenu = function (mode) {
         electron_1.Menu.setApplicationMenu(menu);
     } catch (_e) {}
 };
+
+// Patch Menu.buildFromTemplate so native context menus (e.g. Mark All as Read, Fork, Pin, etc.) are also localized
+(function __agInstallContextMenuHook() {
+    if (!electron_1.Menu || typeof electron_1.Menu.buildFromTemplate !== 'function') return;
+    if (electron_1.Menu.buildFromTemplate.__agHooked) return;
+
+    let __agDictCache = null;
+    let __agDictLowerCache = null;
+    let __agDictMtime = 0;
+
+    function __agLoadDictExact() {
+        const candidates = [
+            __agI18nPath.join(process.resourcesPath || '', 'korean_dict.json'),
+            __agI18nPath.join(__dirname, 'korean_dict.json'),
+        ];
+        for (const p of candidates) {
+            try {
+                if (__agI18nFs.existsSync(p)) {
+                    const st = __agI18nFs.statSync(p);
+                    if (__agDictCache && __agDictMtime === st.mtimeMs) {
+                        return { exact: __agDictCache, lower: __agDictLowerCache };
+                    }
+                    const parsed = JSON.parse(__agI18nFs.readFileSync(p, 'utf8'));
+                    const exact = (parsed && parsed.exact) || {};
+                    const lower = Object.create(null);
+                    for (const k in exact) {
+                        if (Object.prototype.hasOwnProperty.call(exact, k) && typeof exact[k] === 'string') {
+                            lower[k.toLowerCase()] = exact[k];
+                        }
+                    }
+                    __agDictCache = exact;
+                    __agDictLowerCache = lower;
+                    __agDictMtime = st.mtimeMs;
+                    return { exact, lower };
+                }
+            } catch (_e) {}
+        }
+        return { exact: {}, lower: {} };
+    }
+
+    function __agTranslateTemplateText(raw) {
+        if (typeof raw !== 'string' || !raw) return raw;
+        const clean = raw.replace(/&&/g, '&').replace(/&([^&])/g, '$1').trim();
+        if (!clean) return raw;
+        if (__agMenuMapKorean[clean]) return __agMenuMapKorean[clean];
+        const dict = __agLoadDictExact();
+        if (Object.prototype.hasOwnProperty.call(dict.exact, clean)) return dict.exact[clean];
+        const lk = clean.toLowerCase();
+        if (Object.prototype.hasOwnProperty.call(dict.lower, lk)) return dict.lower[lk];
+        return raw;
+    }
+
+    function __agTranslateTemplateItems(items) {
+        if (!Array.isArray(items)) return items;
+        return items.map((item) => {
+            if (!item || typeof item !== 'object') return item;
+            const copy = Object.assign({}, item);
+            if (typeof copy.label === 'string') {
+                copy.label = __agTranslateTemplateText(copy.label);
+            }
+            if (typeof copy.sublabel === 'string') {
+                copy.sublabel = __agTranslateTemplateText(copy.sublabel);
+            }
+            if (typeof copy.toolTip === 'string') {
+                copy.toolTip = __agTranslateTemplateText(copy.toolTip);
+            }
+            if (Array.isArray(copy.submenu)) {
+                copy.submenu = __agTranslateTemplateItems(copy.submenu);
+            }
+            return copy;
+        });
+    }
+
+    const __origBuildFromTemplate = electron_1.Menu.buildFromTemplate.bind(electron_1.Menu);
+    const __wrappedBuildFromTemplate = function (template) {
+        try {
+            if (__agReadLangMode() !== 'off' && Array.isArray(template)) {
+                return __origBuildFromTemplate(__agTranslateTemplateItems(template));
+            }
+        } catch (_e) {}
+        return __origBuildFromTemplate(template);
+    };
+    __wrappedBuildFromTemplate.__agHooked = true;
+    electron_1.Menu.buildFromTemplate = __wrappedBuildFromTemplate;
+})();
 `;
 }
 

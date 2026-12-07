@@ -15,7 +15,7 @@ Google Antigravity 데스크톱 앱용 오픈소스 한글 패치입니다.
 ## 사용 방법
 
 1. [Releases](https://github.com/cordmin/Hantigravity/releases/latest)에서 최신 ZIP 파일을 내려받아 압축을 풉니다.
-2. **`한글패치실행.bat`**을 실행합니다.
+2. **`한글패치실행.vbs`**을 실행합니다.
 3. 기본 시작 언어와 모델 사용량 위젯 사용 여부를 선택한 뒤 **[한글 패치 실행]**을 누릅니다.
 4. 패치를 해제하려면 **[원본 상태 복원]**을 누르세요.
 

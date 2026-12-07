@@ -114,7 +114,7 @@ function Write-InstalledDict {
 
 function Invoke-BackgroundReleaseUpdate {
     param($Config)
-    $currentVer = if ($Config.patchVersion) { [string]$Config.patchVersion } else { "1.4.6" }
+    $currentVer = if ($Config.patchVersion) { [string]$Config.patchVersion } else { "1.4.7" }
     $tmpRoot = Join-Path $env:TEMP ("Hantigravity_BgUpdate_" + [Guid]::NewGuid().ToString("N"))
     $zipPath = Join-Path $tmpRoot "release.zip"
     $extDir  = Join-Path $tmpRoot "extracted"
@@ -213,7 +213,7 @@ function Read-WatcherConfig {
         mode            = "korean"
         showUsageWidget = $true
         autoRepatch     = $true
-        patchVersion    = "1.4.6"
+        patchVersion    = "1.4.7"
     }
     if (-not (Test-Path $ConfigPath)) { return $cfg }
     try {
