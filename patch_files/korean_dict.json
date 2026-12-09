@@ -1,7 +1,7 @@
 {
   "mode": "korean",
   "showUsageWidget": true,
-  "patchVersion": "1.4.7",
+  "patchVersion": "1.4.8",
   "exact": {
     "File": "파일",
     "Edit": "편집",
@@ -1480,7 +1480,17 @@
     "Select Project": "프로젝트 선택",
     "Work in a New Worktree": "새 워크트리에서 작업",
     "Keeps your checkout untouched": "현재 체크아웃을 그대로 유지합니다",
-    "Keeps your checkout untouched.": "현재 체크아웃을 그대로 유지합니다."
+    "Keeps your checkout untouched.": "현재 체크아웃을 그대로 유지합니다.",
+    "Leave a comment": "댓글 남기기",
+    "Leave a comment...": "댓글 남기기...",
+    "Commented on:": "댓글 남김:",
+    "Commented on": "댓글 남김",
+    "Comment": "댓글",
+    "Comments": "댓글",
+    "Good response": "좋은 응답",
+    "Bad response": "아쉬운 응답",
+    "Auto needs the terminal sandbox, which isn't available on this host.": "자동 모드를 사용하려면 터미널 샌드박스가 필요하지만, 이 호스트에서는 사용할 수 없습니다.",
+    "Auto needs the terminal sandbox, which isn't available on this host": "자동 모드를 사용하려면 터미널 샌드박스가 필요하지만, 이 호스트에서는 사용할 수 없습니다"
   },
   "placeholders": {
     "Ask a question, describe a task, or use / for commands": "질문하거나 작업을 설명하세요 (명령어: /)",
@@ -1530,6 +1540,8 @@
     "Enter tool name or server...": "도구 이름 또는 서버 입력...",
     "Type your own answer": "직접 답변을 입력하세요",
     "Write a comment...": "댓글을 입력하세요...",
+    "Leave a comment": "댓글 남기기",
+    "Leave a comment...": "댓글 남기기...",
     "Target text in PDF...": "PDF에서 찾을 텍스트...",
     "Prompt to run when triggered...": "실행 시 전달할 프롬프트 입력...",
     "Type absolute path or navigate folders...": "절대 경로를 입력하거나 폴더를 탐색하세요...",

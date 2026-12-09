@@ -215,6 +215,16 @@
     'Work in a New Worktree': '새 워크트리에서 작업',
     'Keeps your checkout untouched': '현재 체크아웃을 그대로 유지합니다',
     'Keeps your checkout untouched.': '현재 체크아웃을 그대로 유지합니다.',
+    'Leave a comment': '댓글 남기기',
+    'Leave a comment...': '댓글 남기기...',
+    'Commented on:': '댓글 남김:',
+    'Commented on': '댓글 남김',
+    'Comment': '댓글',
+    'Comments': '댓글',
+    'Good response': '좋은 응답',
+    'Bad response': '아쉬운 응답',
+    "Auto needs the terminal sandbox, which isn't available on this host.": '자동 모드를 사용하려면 터미널 샌드박스가 필요하지만, 이 호스트에서는 사용할 수 없습니다.',
+    "Auto needs the terminal sandbox, which isn't available on this host": '자동 모드를 사용하려면 터미널 샌드박스가 필요하지만, 이 호스트에서는 사용할 수 없습니다',
   };
 
   const BUILTIN_PLACEHOLDERS = {
@@ -230,6 +240,8 @@
     'Enter API key...': 'API 키 입력...',
     'Filter...': '필터...',
     'Type a message...': '메시지를 입력하세요...',
+    'Leave a comment': '댓글 남기기',
+    'Leave a comment...': '댓글 남기기...',
   };
 
   const PLACEHOLDERS = Object.assign(
@@ -494,6 +506,14 @@
       replacer: () => '실행 중인 에이전트 없음',
     },
     {
+      regex: /^(\d+)\s+tasks?\s+running$/i,
+      replacer: (_, n) => `작업 ${n}개 실행 중`,
+    },
+    {
+      regex: /^No tasks running$/i,
+      replacer: () => '실행 중인 작업 없음',
+    },
+    {
       regex: /^(\d+)\s*([smhdw]|mo|secs?|mins?|hrs?|seconds?|minutes?|hours?|days?|weeks?|months?)\s+ago$/i,
       replacer: (_, n, unit) => `${formatTimeKo(n + unit)} 전`,
     },
@@ -570,6 +590,10 @@
     {
       regex: /^(\d+)\s+results?$/i,
       replacer: (_, n) => `결과 ${n}개`,
+    },
+    {
+      regex: /^(\d+)\s+comments?$/i,
+      replacer: (_, n) => `댓글 ${n}개`,
     },
     {
       regex: /^(\d+)\s+selected$/i,
@@ -2525,7 +2549,7 @@
       // Allow known rich-editor placeholder overlays (long prompt strings or explicit placeholder elements)
       const phKo = PLACEHOLDERS[trimmed] || PLACEHOLDERS_LOWER[trimmed.toLowerCase()];
       const isPlaceholderEl =
-        trimmed.length >= 16 ||
+        trimmed.length >= 15 ||
         parent.getAttribute('aria-hidden') === 'true' ||
         (typeof parent.className === 'string' && /placeholder/i.test(parent.className));
       if (phKo && phKo !== trimmed && isPlaceholderEl) {
@@ -2559,6 +2583,35 @@
       if (translateCompoundFeedbackElement(parent)) return;
     } else if (parent.parentElement && hasDirectFeedbackCompoundText(parent.parentElement)) {
       if (translateCompoundFeedbackElement(parent.parentElement)) return;
+    }
+
+    // Handle split text nodes like ["1", " ", "Comment"] or ["1", " ", "task running"]
+    if (/^(?:\d+|comments?|tasks?\s+running|running)$/i.test(trimmed)) {
+      const textNodes = [];
+      for (let i = 0; i < parent.childNodes.length; i++) {
+        if (parent.childNodes[i].nodeType === 3) textNodes.push(parent.childNodes[i]);
+      }
+      if (textNodes.length >= 2) {
+        const joined = textNodes
+          .map((n) => (originalTextMap.has(n) ? originalTextMap.get(n) : n.nodeValue || ''))
+          .join('')
+          .replace(/\s+/g, ' ')
+          .trim();
+        let replacement = null;
+        let m;
+        if ((m = /^(\d+)\s+comments?$/i.exec(joined))) {
+          replacement = `댓글 ${m[1]}개`;
+        } else if ((m = /^(\d+)\s+tasks?\s+running$/i.exec(joined))) {
+          replacement = `작업 ${m[1]}개 실행 중`;
+        }
+        if (replacement) {
+          setTextNodeTranslated(textNodes[0], replacement);
+          for (let i = 1; i < textNodes.length; i++) {
+            setTextNodeTranslated(textNodes[i], '');
+          }
+          return;
+        }
+      }
     }
 
     if (isStreamedProseToken(node, parent)) return;
