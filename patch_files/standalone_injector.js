@@ -685,6 +685,11 @@
       regex: /^(?:Project|프로젝트)\s+(.+?)\s+already exists for this folder\.\s*Would you like to continue using it or make a new one\??$/i,
       replacer: (_, name) => `이 폴더에 ${name.trim()} 프로젝트가 이미 존재합니다. 기존 프로젝트를 계속 사용하시겠습니까, 아니면 새 프로젝트를 만드시겠습니까?`,
     },
+    // Single-node form; the split form (date in its own node) is covered by exact entries in korean_dict.json.
+    {
+      regex: /^Your plan['’]s baseline quota will refresh on\s+(.+?)\.\s*To continue using this model now, enable AI Credit overages\.?$/i,
+      replacer: (_, date) => `플랜의 기본 할당량은 ${date.trim()}에 다시 채워집니다. 지금 이 모델을 계속 사용하려면 AI 크레딧 초과 사용을 허용하세요.`,
+    },
     // Network / DNS error dynamic patterns
     {
       regex: /^(?:failed to get load code assist response:\s*)?(?:Get|Post|Put|Delete|Patch|Head)\s+"([^"]+)":\s*dial tcp:\s*lookup\s+([^:\s]+):\s*(?:getaddrinfow:\s*The requested name is valid, but no data of the requested type was found\.?|no such host\.?)$/i,
@@ -700,8 +705,44 @@
       replacer: (_, n) => `${n}개 더 보기`,
     },
     {
+      regex: /^See more in\s+(.+)$/i,
+      replacer: (_, cat) => {
+        const clean = cat.trim();
+        return `${lookupExact(clean) || clean} 더 보기`;
+      },
+    },
+    {
+      regex: /^See less in\s+(.+)$/i,
+      replacer: (_, cat) => {
+        const clean = cat.trim();
+        return `${lookupExact(clean) || clean} 접기`;
+      },
+    },
+    {
+      regex: /^Plugins in\s+(.+)$/i,
+      replacer: (_, cat) => {
+        const clean = cat.trim();
+        return `${lookupExact(clean) || clean} 플러그인`;
+      },
+    },
+    {
+      regex: /^Details for\s+(.+)$/i,
+      replacer: (_, name) => `${name.trim()} 상세 정보`,
+    },
+    {
+      regex: /^Screenshot for\s+(.+)$/i,
+      replacer: (_, name) => `${name.trim()} 스크린샷`,
+    },
+    {
+      regex: /^Blocked:\s*(.+)$/i,
+      replacer: (_, reason) => {
+        const clean = reason.trim();
+        return `차단됨: ${lookupExact(clean) || clean}`;
+      },
+    },
+    {
       regex: /^Build applications and shell workflows with the Gemini Interactions API,[\s\S]*$/i,
-      replacer: () => 'Gemini Interactions API, Decisions API, Live API, Genie 4 및 Gemini API CLI로 텍스트·이미지·동영상·음성·음악 생성과 에이전트 앱을 구축합니다.',
+      replacer: () => '텍스트·이미지·동영상·음성·음악 생성과 에이전트 앱을 개발하는 Gemini API(Interactions, Decisions, Live API, Genie 4, CLI)를 제공합니다.',
     },
     {
       regex: /^Robotics skills for any robot: 3D perception,[\s\S]*$/i,
@@ -939,22 +980,38 @@
 
   let quotaState = loadCachedQuota();
   let reduxStoreRef = null;
+  let cloudCodeServiceRef = null;
   let reduxUnsub = null;
   let lastActiveModelSig = '';
+  let lastCloudQuotaFetchAt = 0;
+  let quotaFetchInFlight = false;
   const quotaListeners = new Set();
 
-  function detectModelFamily(text) {
-    if (!text) return null;
+  function detectModelFamilies(text) {
+    const families = new Set();
+    if (!text) return families;
     const s = String(text).toLowerCase();
-    if (/claude|sonnet|opus|haiku/.test(s)) return 'claude';
-    if (/\bgpt\b|gpt-|openai|chatgpt|\bo1\b|\bo3\b|\bo4\b|codex/.test(s)) return 'gpt';
-    if (/gemini|neon/.test(s)) return 'gemini';
-    if (/deepseek/.test(s)) return 'deepseek';
-    if (/grok/.test(s)) return 'grok';
-    if (/llama/.test(s)) return 'llama';
-    if (/qwen/.test(s)) return 'qwen';
-    if (/mistral/.test(s)) return 'mistral';
-    return null;
+    if (/claude|sonnet|opus|haiku/.test(s)) families.add('claude');
+    if (/\bgpt\b|gpt-|openai|chatgpt|\bo1\b|\bo3\b|\bo4\b|codex/.test(s)) families.add('gpt');
+    if (/gemini|neon/.test(s)) families.add('gemini');
+    if (/deepseek/.test(s)) families.add('deepseek');
+    if (/grok/.test(s)) families.add('grok');
+    if (/llama/.test(s)) families.add('llama');
+    if (/qwen/.test(s)) families.add('qwen');
+    if (/mistral/.test(s)) families.add('mistral');
+    return families;
+  }
+
+  function detectModelFamily(text) {
+    const fams = detectModelFamilies(text);
+    const first = fams.values().next();
+    return first.done ? null : first.value;
+  }
+
+  // Only Gemini quota is shown; Claude/GPT groups are dropped everywhere.
+  function isGeminiGroup(g) {
+    if (!g) return false;
+    return /gemini/i.test(g.label || [g.key].concat(g.modelIds || []).join(' '));
   }
 
   function extractModelTokens(text) {
@@ -990,16 +1047,17 @@
 
   function sanitizeQuotaEntry(entry, now) {
     if (!entry || typeof entry.pct !== 'number' || !Number.isFinite(entry.pct)) return null;
-    const pct = Math.max(0, Math.min(100, Math.round(entry.pct)));
+    let pct = Math.max(0, Math.min(100, Math.round(entry.pct)));
     let resetAt = typeof entry.resetAt === 'number' && Number.isFinite(entry.resetAt) ? entry.resetAt : null;
-    if (resetAt !== null && resetAt < now - 60000) {
+    if (resetAt !== null && resetAt <= now) {
+      pct = 100;
       resetAt = null;
     }
     return { pct, resetAt };
   }
 
   function sanitizeQuotaGroup(g, now, age) {
-    if (!g || typeof g !== 'object') return null;
+    if (!g || typeof g !== 'object' || !isGeminiGroup(g)) return null;
     const dailyRaw = age < 6 * 3600000 ? sanitizeQuotaEntry(g.daily, now) : null;
     let weeklyRaw = sanitizeQuotaEntry(g.weekly, now);
     if (weeklyRaw && !weeklyRaw.resetAt && age > 24 * 3600000) {
@@ -1024,19 +1082,15 @@
     if (!parsed || typeof parsed !== 'object' || !parsed.updatedAt) return null;
     const age = now - parsed.updatedAt;
     if (!Number.isFinite(age) || age < -300000 || age > 7 * 86400000) return null;
-    const dailyRaw = age < 6 * 3600000 ? sanitizeQuotaEntry(parsed.daily, now) : null;
-    let weeklyRaw = sanitizeQuotaEntry(parsed.weekly, now);
-    // Keep weekly cache while its reset window hasn't expired (or within 24h if no resetAt)
-    if (weeklyRaw && !weeklyRaw.resetAt && age > 24 * 3600000) {
-      weeklyRaw = null;
-    }
+    // Top-level daily/weekly of old caches may come from Claude/GPT, so rebuild them from Gemini groups only.
     const groups = Array.isArray(parsed.groups)
       ? parsed.groups.map((g) => sanitizeQuotaGroup(g, now, age)).filter(Boolean)
       : [];
-    if (!dailyRaw && !weeklyRaw && groups.length === 0) return null;
+    if (groups.length === 0) return null;
+    const agg = aggregateTightestAcrossGroups(groups);
     return {
-      daily: dailyRaw,
-      weekly: weeklyRaw,
+      daily: agg.daily,
+      weekly: agg.weekly,
       groups,
       activeGroupKey: typeof parsed.activeGroupKey === 'string' ? parsed.activeGroupKey : null,
       activeModelLabel: typeof parsed.activeModelLabel === 'string' ? parsed.activeModelLabel : null,
@@ -1112,9 +1166,10 @@
 
   function mergeQuotaEntry(incoming, existing, allowClearReset, now) {
     if (!incoming) return existing || null;
-    const pct = Math.max(0, Math.min(100, Math.round(incoming.pct)));
+    let pct = Math.max(0, Math.min(100, Math.round(incoming.pct)));
     let resetAt = typeof incoming.resetAt === 'number' && Number.isFinite(incoming.resetAt) ? incoming.resetAt : null;
-    if (resetAt !== null && resetAt < now - 60000) {
+    if (resetAt !== null && resetAt <= now) {
+      pct = 100;
       resetAt = null;
     }
     if (resetAt === null && existing && existing.resetAt && existing.resetAt > now && !allowClearReset && pct < 100) {
@@ -1312,33 +1367,99 @@
     }
   }
 
+  function readOrigTextContent(el) {
+    if (!el) return '';
+    try {
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      let out = '';
+      let n;
+      while ((n = walker.nextNode())) {
+        const val =
+          typeof originalTextMap !== 'undefined' &&
+          typeof lastTranslatedMap !== 'undefined' &&
+          lastTranslatedMap.get(n) === n.nodeValue &&
+          originalTextMap.has(n)
+            ? originalTextMap.get(n)
+            : n.nodeValue;
+        if (val) out += val;
+      }
+      return out.replace(/\s+/g, ' ').trim();
+    } catch (_e) {
+      return (el.textContent || '').replace(/\s+/g, ' ').trim();
+    }
+  }
+
   function detectActiveModelFromDom() {
     if (!document.body) return null;
     try {
+      const vh = window.innerHeight || 800;
+      const activeEl = document.activeElement;
+      const activePane = activeEl && activeEl.closest ? activeEl.closest('[data-panel-id], [data-pane-id], form') : null;
+
+      // 1. Primary: Official Antigravity model selector trigger (`data-testid="model-selector-trigger"`)
+      const officialTriggers = document.querySelectorAll('[data-testid="model-selector-trigger"]');
+      let bestOfficialText = null;
+      let bestOfficialScore = -1;
+      for (let i = 0; i < officialTriggers.length; i++) {
+        const el = officialTriggers[i];
+        if (!el || el.offsetParent === null) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) continue;
+
+        const attrLabel = (el.getAttribute('data-model-label') || '').replace(/\s+/g, ' ').trim();
+        const labelSpan = el.querySelector('[data-testid="model-selector-trigger-label"]');
+        const spanText = labelSpan ? readOrigTextContent(labelSpan) : '';
+        const txt = attrLabel || spanText || readOrigTextContent(el);
+        if (!txt) continue;
+
+        let sc = 200;
+        if (rect.top > vh * 0.45) sc += 40;
+        if (activePane && activePane.contains(el)) sc += 80;
+        if (attrLabel) sc += 20;
+
+        if (sc > bestOfficialScore) {
+          bestOfficialScore = sc;
+          bestOfficialText = txt;
+        }
+      }
+      if (bestOfficialText) {
+        return {
+          rawId: bestOfficialText,
+          displayName: bestOfficialText,
+          family: detectModelFamily(bestOfficialText),
+          families: Array.from(detectModelFamilies(bestOfficialText)),
+          source: 'dom-trigger',
+          score: bestOfficialScore,
+        };
+      }
+
+      // 2. Fallback heuristic scan across composer buttons
       const candidates = document.querySelectorAll(
         'button, [role="button"], [role="combobox"], [aria-haspopup="listbox"], [aria-haspopup="menu"]'
       );
       let bestText = null;
       let bestScore = 0;
-      const vh = window.innerHeight || 800;
 
       for (let i = 0; i < candidates.length; i++) {
         const el = candidates[i];
         if (!el || el.offsetParent === null) continue;
         if (
           el.closest(
-            '#ag-sidebar-native-widget, [data-testid="model-quota-panel"], [role="menu"], [role="listbox"], [role="option"], [role="menuitem"], nav, aside'
+            '#ag-sidebar-native-widget, [data-testid="model-quota-panel"], [data-testid="model-selector-orchestrator"], [role="menu"], [role="listbox"], [role="option"], [role="menuitem"], nav, aside'
           )
         ) {
           continue;
         }
-        const txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
+        const tid = (el.getAttribute('data-testid') || '').toLowerCase();
+        if (tid === 'model-selector-orchestrator' || tid === 'model-selector-orchestrator-model') continue;
+
+        const txt = readOrigTextContent(el);
         if (!txt || txt.length < 3 || txt.length > 52) continue;
         if (!MODEL_NAME_REGEX.test(txt)) continue;
 
         let score = 10;
         const meta = [
-          el.getAttribute('data-testid') || '',
+          tid,
           el.getAttribute('aria-label') || '',
           el.getAttribute('title') || '',
         ]
@@ -1350,6 +1471,7 @@
         const rect = el.getBoundingClientRect();
         if (rect.width <= 0 || rect.height <= 0) continue;
         if (rect.top > vh * 0.45) score += 35;
+        if (activePane && activePane.contains(el)) score += 30;
 
         // Strong signal: button lives inside or next to the chat composer (textarea / contenteditable)
         let p = el.parentElement;
@@ -1374,6 +1496,7 @@
           rawId: bestText,
           displayName: bestText,
           family: detectModelFamily(bestText),
+          families: Array.from(detectModelFamilies(bestText)),
           source: 'dom',
           score: bestScore,
         };
@@ -1403,12 +1526,14 @@
     if (!group || !activeModel) return 0;
     const rawIdLower = (activeModel.rawId || '').toLowerCase();
     const displayLower = (activeModel.displayName || '').toLowerCase();
-    const activeFamily = activeModel.family || detectModelFamily(displayLower) || detectModelFamily(rawIdLower);
+    const activeFamilies = detectModelFamilies(displayLower + ' ' + rawIdLower);
+    if (activeModel.family) activeFamilies.add(activeModel.family);
+    const primaryFamily = activeModel.family || detectModelFamily(displayLower) || detectModelFamily(rawIdLower);
 
     const groupLabelLower = (group.label || '').toLowerCase();
     const groupIdsLower = Array.isArray(group.modelIds) ? group.modelIds.map((x) => String(x).toLowerCase()) : [];
     const groupSearch = [group.key || '', groupLabelLower, ...groupIdsLower].join(' ');
-    const groupFamily = detectModelFamily(groupSearch);
+    const groupFamilies = detectModelFamilies(groupSearch);
 
     let score = 0;
 
@@ -1432,19 +1557,18 @@
       else if (displayLower.includes(groupLabelLower) || groupLabelLower.includes(displayLower)) score += 70;
     }
 
-    // 3. Family match / mismatch
-    if (activeFamily && groupFamily) {
-      if (activeFamily === groupFamily) {
+    // 3. Multi-family intersection (handles combined groups like "Claude and GPT models")
+    if (activeFamilies.size > 0 && groupFamilies.size > 0) {
+      let hasIntersection = false;
+      activeFamilies.forEach((fam) => {
+        if (groupFamilies.has(fam)) hasIntersection = true;
+      });
+      if (hasIntersection) {
         score += 50;
       } else {
-        // Group explicitly mentions multiple families (e.g. "Claude / GPT")? Check substring directly
-        if (groupSearch.includes(activeFamily)) {
-          score += 50;
-        } else {
-          return -100;
-        }
+        return -100;
       }
-    } else if (activeFamily && groupSearch.includes(activeFamily)) {
+    } else if (primaryFamily && groupSearch.includes(primaryFamily)) {
       score += 50;
     }
 
@@ -1458,14 +1582,14 @@
     }
 
     // 5. Penalize conflicting sub-tier within the same family (e.g. Flash active vs Pro-only group)
-    if (activeFamily === 'gemini') {
+    if (primaryFamily === 'gemini') {
       const activeIsFlash = /\bflash\b/.test(displayLower);
       const activeIsPro = /\bpro\b/.test(displayLower);
       const groupHasFlash = /\bflash\b/.test(groupSearch);
       const groupHasPro = /\bpro\b/.test(groupSearch);
       if (activeIsFlash && groupHasPro && !groupHasFlash) score -= 35;
       if (activeIsPro && groupHasFlash && !groupHasPro) score -= 35;
-    } else if (activeFamily === 'claude') {
+    } else if (primaryFamily === 'claude') {
       const activeIsOpus = /\bopus\b/.test(displayLower);
       const activeIsSonnet = /\bsonnet\b/.test(displayLower);
       const groupHasOpus = /\bopus\b/.test(groupSearch);
@@ -1506,7 +1630,7 @@
     return {
       daily: agg.daily,
       weekly: agg.weekly,
-      activeGroupKey: null,
+      activeGroupKey: groups[0] && groups[0].key ? groups[0].key : null,
       activeModelLabel: activeModel && activeModel.displayName ? formatShortModelBadge(activeModel.displayName) : null,
     };
   }
@@ -1567,9 +1691,10 @@
     return true;
   }
 
-  function saveQuotaState(daily, weekly, source, groups) {
-    const hasGroups = Array.isArray(groups) && groups.length > 0;
-    if (!daily && !weekly && !hasGroups) return;
+  function saveQuotaState(source, groups) {
+    // Every quota source routes through here: keep Gemini groups only.
+    const geminiGroups = Array.isArray(groups) ? groups.filter(isGeminiGroup) : [];
+    if (geminiGroups.length === 0) return;
     const now = Date.now();
     const incomingPriority = QUOTA_SOURCE_PRIORITY[source] || 0;
     const currentPriority = QUOTA_SOURCE_PRIORITY[quotaState.source] || 0;
@@ -1585,37 +1710,25 @@
     }
 
     const allowClearReset = source === 'redux-summary';
-    const nextGroups = hasGroups
-      ? mergeQuotaGroups(groups, quotaState.groups, allowClearReset, now)
-      : (quotaState.groups || []);
+    const nextGroups = mergeQuotaGroups(geminiGroups, quotaState.groups, allowClearReset, now);
 
     const activeModel = detectActiveModel(reduxStoreRef);
     if (activeModel) {
       lastActiveModelSig = `${activeModel.rawId || ''}|${activeModel.displayName || ''}`;
     }
 
-    let nextDaily;
-    let nextWeekly;
-    let nextGroupKey = quotaState.activeGroupKey || null;
-    let nextModelLabel = quotaState.activeModelLabel || null;
-
-    if (nextGroups.length > 0) {
-      const resolved = resolveActiveQuotaFromGroups(nextGroups, activeModel);
-      nextDaily = resolved ? resolved.daily : mergeQuotaEntry(daily, quotaState.daily, allowClearReset, now);
-      nextWeekly = resolved ? resolved.weekly : mergeQuotaEntry(weekly, quotaState.weekly, allowClearReset, now);
-      nextGroupKey = resolved ? resolved.activeGroupKey : null;
-      nextModelLabel = resolved ? resolved.activeModelLabel : null;
-    } else {
-      nextDaily = mergeQuotaEntry(daily, quotaState.daily, allowClearReset, now);
-      nextWeekly = mergeQuotaEntry(weekly, quotaState.weekly, allowClearReset, now);
-      if (activeModel && activeModel.displayName) {
-        nextModelLabel = formatShortModelBadge(activeModel.displayName);
-      }
-    }
+    const resolved = resolveActiveQuotaFromGroups(nextGroups, activeModel);
+    if (!resolved) return;
+    const nextDaily = resolved.daily;
+    const nextWeekly = resolved.weekly;
+    const nextGroupKey = resolved.activeGroupKey;
+    const nextModelLabel = resolved.activeModelLabel;
 
     const sameDaily = isQuotaEntryEquivalent(nextDaily, quotaState.daily);
     const sameWeekly = isQuotaEntryEquivalent(nextWeekly, quotaState.weekly);
     const sameLabel = (nextModelLabel || null) === (quotaState.activeModelLabel || null);
+    const sameKey = (nextGroupKey || null) === (quotaState.activeGroupKey || null);
+    const prevGroupsLen = Array.isArray(quotaState.groups) ? quotaState.groups.length : 0;
 
     quotaState = {
       daily: nextDaily,
@@ -1629,7 +1742,7 @@
 
     persistQuotaState(quotaState);
 
-    if (!sameDaily || !sameWeekly || !sameLabel) {
+    if (!sameDaily || !sameWeekly || !sameLabel || !sameKey || nextGroups.length !== prevGroupsLen) {
       quotaListeners.forEach((fn) => {
         try { fn(quotaState); } catch (_e) {}
       });
@@ -1753,10 +1866,15 @@
       }
       if (frac === null || !Number.isFinite(frac)) continue;
 
-      const pct = Math.max(0, Math.min(100, Math.round(frac * 100)));
-      const resetAt = parseTimestampMs(b.resetTime || b.reset_time);
+      let pct = Math.max(0, Math.min(100, Math.round(frac * 100)));
+      let resetAt = parseTimestampMs(b.resetTime || b.reset_time);
+      if (resetAt !== null && resetAt <= now) {
+        pct = 100;
+        resetAt = null;
+      }
+      const winRaw = typeof b.window === 'string' ? b.window.trim().toLowerCase() : '';
       const kindStr = [
-        b.window,
+        winRaw,
         b.displayName,
         b.display_name,
         b.refreshWindowLabel,
@@ -1769,9 +1887,12 @@
         .join(' ')
         .toLowerCase();
 
-      if (/week|주간|7\s*d|7\s*day|1\s*w|168\s*h/.test(kindStr)) {
+      const isWeeklyWin = winRaw === 'weekly' || winRaw === '7d' || winRaw === '1w' || winRaw === '168h';
+      const isDailyWin = winRaw === 'daily' || /^(?:1|2|3|4|5|6|8|12|24)h$/.test(winRaw) || winRaw === '1d';
+
+      if (isWeeklyWin || (!isDailyWin && /week|주간|7\s*d|7\s*day|1\s*w|168\s*h/.test(kindStr))) {
         weekly = pickTighter(weekly, { pct, resetAt });
-      } else if (/daily|일일|5\s*h|five\s*hour|5시간|24\s*h|1\s*d|hour/.test(kindStr)) {
+      } else if (isDailyWin || /daily|일일|5\s*h|five\s*hour|5시간|24\s*h|1\s*d|\b\d+\s*h\b|hour/.test(kindStr)) {
         daily = pickTighter(daily, { pct, resetAt });
       } else if (resetAt && resetAt - now > 36 * 3600000) {
         weekly = pickTighter(weekly, { pct, resetAt });
@@ -1804,6 +1925,8 @@
           if (!bk) continue;
           collectStringsFromModelList(bk.modelIds || bk.model_ids || bk.models, idSet);
           if (bk.modelId || bk.model_id) idSet.add(String(bk.modelId || bk.model_id));
+          if (bk.bucketId || bk.bucket_id) idSet.add(String(bk.bucketId || bk.bucket_id));
+          if (bk.displayName || bk.display_name) idSet.add(String(bk.displayName || bk.display_name));
         }
 
         // Enrich opaque model IDs with human-readable labels from clientModelConfigs
@@ -1883,13 +2006,11 @@
       });
     }
 
-    if (groups.length === 0) return null;
-    const agg = aggregateTightestAcrossGroups(groups);
-    return { daily: agg.daily, weekly: agg.weekly, groups };
+    return groups.length === 0 ? null : { groups };
   }
 
   function findReduxStoreFromReactFiber() {
-    if (reduxStoreRef) return reduxStoreRef;
+    if (reduxStoreRef && cloudCodeServiceRef) return reduxStoreRef;
     try {
       const roots = [document.getElementById('root'), document.getElementById('react-app'), document.body];
       for (const el of roots) {
@@ -1901,17 +2022,27 @@
         const startFiber = el[key];
         const stack = [startFiber];
         let visited = 0;
-        while (stack.length > 0 && visited < 400) {
+        while (stack.length > 0 && visited < 800) {
           const f = stack.pop();
           if (!f) continue;
           visited++;
           const val = f.memoizedProps && f.memoizedProps.value;
-          if (val && val.store && typeof val.store.getState === 'function' && typeof val.store.subscribe === 'function') {
+          if (!reduxStoreRef && val && val.store && typeof val.store.getState === 'function' && typeof val.store.subscribe === 'function') {
             reduxStoreRef = val.store;
-            return reduxStoreRef;
           }
-          if (f.memoizedProps && f.memoizedProps.store && typeof f.memoizedProps.store.getState === 'function') {
+          if (!reduxStoreRef && f.memoizedProps && f.memoizedProps.store && typeof f.memoizedProps.store.getState === 'function') {
             reduxStoreRef = f.memoizedProps.store;
+          }
+          if (
+            !cloudCodeServiceRef &&
+            val &&
+            val.core &&
+            val.core.cloudCodeService &&
+            typeof val.core.cloudCodeService.retrieveUserQuotaSummary === 'function'
+          ) {
+            cloudCodeServiceRef = val.core.cloudCodeService;
+          }
+          if (reduxStoreRef && cloudCodeServiceRef) {
             return reduxStoreRef;
           }
           if (f.child) stack.push(f.child);
@@ -1919,7 +2050,54 @@
         }
       }
     } catch (_e) {}
-    return null;
+    return reduxStoreRef;
+  }
+
+  function fetchQuotaFromCloudCodeService(force) {
+    if (!SHOW_USAGE_WIDGET) return false;
+    try {
+      if (!cloudCodeServiceRef) {
+        findReduxStoreFromReactFiber();
+      }
+      if (!cloudCodeServiceRef || typeof cloudCodeServiceRef.retrieveUserQuotaSummary !== 'function') {
+        return false;
+      }
+      const now = Date.now();
+      if (quotaFetchInFlight) return false;
+      if (!force && now - lastCloudQuotaFetchAt < 45000) return false;
+      if (
+        !force &&
+        quotaState &&
+        quotaState.source === 'redux-summary' &&
+        quotaState.updatedAt &&
+        now - quotaState.updatedAt < 90000 &&
+        Array.isArray(quotaState.groups) &&
+        quotaState.groups.length > 0
+      ) {
+        return false;
+      }
+      quotaFetchInFlight = true;
+      lastCloudQuotaFetchAt = now;
+      Promise.resolve(cloudCodeServiceRef.retrieveUserQuotaSummary(Boolean(force)))
+        .then((res) => {
+          const payload = res && res.response ? res.response : res;
+          if (!payload || typeof payload !== 'object') return;
+          const st = reduxStoreRef && typeof reduxStoreRef.getState === 'function' ? reduxStoreRef.getState() : null;
+          const labelMap = collectModelLabelMapFromState(st);
+          const parsed = extractDailyWeeklyFromQuotaData(payload, labelMap);
+          if (parsed) {
+            saveQuotaState('redux-summary', parsed.groups);
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          quotaFetchInFlight = false;
+        });
+      return true;
+    } catch (_e) {
+      quotaFetchInFlight = false;
+      return false;
+    }
   }
 
   function syncQuotaFromReduxStore() {
@@ -1984,7 +2162,7 @@
         for (let i = 0; i < queryEntries.length; i++) {
           const parsed = extractDailyWeeklyFromQuotaData(queryEntries[i].data, modelLabelMap);
           if (parsed) {
-            saveQuotaState(parsed.daily, parsed.weekly, 'redux-summary', parsed.groups);
+            saveQuotaState('redux-summary', parsed.groups);
             return true;
           }
         }
@@ -2032,8 +2210,7 @@
             }
           }
           if (modelGroups.length > 0) {
-            const agg = aggregateTightestAcrossGroups(modelGroups);
-            saveQuotaState(agg.daily, agg.weekly, 'redux-models', modelGroups);
+            saveQuotaState('redux-models', modelGroups);
             return true;
           }
         }
@@ -2045,16 +2222,12 @@
   function scrapeQuotaFromDom() {
     if (!SHOW_USAGE_WIDGET || !document.body) return false;
     try {
-      // STRICTLY scrape only the official Model & Usage panel — NEVER document.body!
-      const panel = document.querySelector('[data-testid="model-quota-panel"]');
-      if (!panel) return false;
+      // STRICTLY scrape only official quota containers — NEVER document.body!
+      const panels = document.querySelectorAll('[data-testid="model-quota-panel"], [data-testid="models-quota-section"]');
+      if (!panels || panels.length === 0) return false;
 
-      const lines = (panel.innerText || '')
-        .split(/\r?\n/)
-        .map((l) => l.trim())
-        .filter(Boolean);
-
-      const isDailyHeader = (s) => /(?:Daily limit|Five Hour Limit|5-Hour Limit|일일 한도|5시간 남은 한도|5시간 한도)/i.test(s);
+      const isDailyHeader = (s) =>
+        /(?:Daily limit|Five Hour Limit|5-Hour Limit|\b\d+\s*[hm]\s*limit\b|\d+시간\s*한도|일일 한도|5시간 남은 한도|5시간 한도)/i.test(s);
       const isWeeklyHeader = (s) => /(?:Weekly limit|주간 남은 한도|주간 한도)/i.test(s);
 
       const groupsByKey = new Map();
@@ -2075,51 +2248,59 @@
         return groupsByKey.get(key);
       };
 
-      for (let i = 0; i < lines.length; i++) {
-        const line = lines[i];
-        const isDaily = isDailyHeader(line);
-        const isWeekly = !isDaily && isWeeklyHeader(line);
+      for (let pIdx = 0; pIdx < panels.length; pIdx++) {
+        const panel = panels[pIdx];
+        const lines = (panel.innerText || '')
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter(Boolean);
 
-        if (!isDaily && !isWeekly) {
-          // Detect model / group section header lines inside the quota panel
-          if (
-            line.length >= 3 &&
-            line.length <= 64 &&
-            MODEL_NAME_REGEX.test(line) &&
-            !/%/.test(line) &&
-            !/(?:resets|refresh|초기화|충전|remaining|남음)/i.test(line)
-          ) {
-            currentGroupLabel = line;
-          }
-          continue;
-        }
+        currentGroupLabel = '';
+        for (let i = 0; i < lines.length; i++) {
+          const line = lines[i];
+          const isDaily = isDailyHeader(line);
+          const isWeekly = !isDaily && isWeeklyHeader(line);
 
-        let pct = null;
-        let resetAt = null;
-        // Scan strictly forward within this item's lines (never look backwards across prior rows)
-        const maxIdx = Math.min(lines.length, i + 4);
-        for (let k = i; k < maxIdx; k++) {
-          const s = lines[k];
-          if (k > i && (isDailyHeader(s) || isWeeklyHeader(s))) break;
-          if (pct === null) {
-            const pm = /(\d{1,3})\s*%/.exec(s);
-            if (pm) pct = Math.max(0, Math.min(100, parseInt(pm[1], 10)));
+          if (!isDaily && !isWeekly) {
+            // Detect model / group section header lines inside the quota panel
+            if (
+              line.length >= 3 &&
+              line.length <= 64 &&
+              MODEL_NAME_REGEX.test(line) &&
+              !/%/.test(line) &&
+              !/(?:resets|refresh|초기화|충전|remaining|남음)/i.test(line)
+            ) {
+              currentGroupLabel = line;
+            }
+            continue;
           }
-          if (resetAt === null && /(?:resets|refresh|초기화|충전)/i.test(s)) {
-            resetAt = parseRelativeDurationMs(s);
+
+          let pct = null;
+          let resetAt = null;
+          // Scan strictly forward within this item's lines (never look backwards across prior rows)
+          const maxIdx = Math.min(lines.length, i + 4);
+          for (let k = i; k < maxIdx; k++) {
+            const s = lines[k];
+            if (k > i && (isDailyHeader(s) || isWeeklyHeader(s))) break;
+            if (pct === null) {
+              const pm = /(\d{1,3})\s*%/.exec(s);
+              if (pm) pct = Math.max(0, Math.min(100, parseInt(pm[1], 10)));
+            }
+            if (resetAt === null && /(?:resets|refresh|초기화|충전)/i.test(s)) {
+              resetAt = parseRelativeDurationMs(s);
+            }
           }
-        }
-        if (pct !== null) {
-          const grp = ensureGroup(currentGroupLabel);
-          if (isDaily) grp.daily = pickTighter(grp.daily, { pct, resetAt });
-          if (isWeekly) grp.weekly = pickTighter(grp.weekly, { pct, resetAt });
+          if (pct !== null) {
+            const grp = ensureGroup(currentGroupLabel);
+            if (isDaily) grp.daily = pickTighter(grp.daily, { pct, resetAt });
+            if (isWeekly) grp.weekly = pickTighter(grp.weekly, { pct, resetAt });
+          }
         }
       }
 
       const groups = Array.from(groupsByKey.values()).filter((g) => g.daily || g.weekly);
       if (groups.length > 0) {
-        const agg = aggregateTightestAcrossGroups(groups);
-        saveQuotaState(agg.daily, agg.weekly, 'dom-panel', groups);
+        saveQuotaState('dom-panel', groups);
         return true;
       }
     } catch (_e) {}
@@ -2928,7 +3109,7 @@
       .ag-w-bars {
         display: flex;
         flex-direction: column;
-        gap: 6px;
+        gap: 11px;
         padding-left: calc(var(--ag-nav-icon) + var(--ag-nav-gap));
       }
       .ag-w-bar-item {
@@ -3106,6 +3287,17 @@
       let node;
       let firstNonEmpty = null;
       while ((node = walker.nextNode())) {
+        const p = node.parentElement;
+        if (p && p.closest) {
+          const pCls = typeof p.className === 'string' ? p.className : '';
+          if (
+            p.getAttribute('aria-hidden') === 'true' ||
+            p.closest('[aria-hidden="true"]') ||
+            /\b(?:material-icons|material-symbols|google-symbols)\b/.test(pCls)
+          ) {
+            continue;
+          }
+        }
         const t = (node.nodeValue || '').trim();
         if (!t) continue;
         if (!firstNonEmpty) firstNonEmpty = node;
@@ -3272,55 +3464,83 @@
   function findSidebarSettingsElement() {
     if (!document.body) return null;
     const vh = window.innerHeight || 800;
-    const candidates = document.querySelectorAll('button, a, [role="button"]');
+    const vw = window.innerWidth || 1200;
     let best = null;
-    let bestScore = -1;
 
-    for (let i = 0; i < candidates.length; i++) {
-      const el = candidates[i];
-      if (el.closest('#ag-sidebar-native-widget')) continue;
-      if (el.closest('[role="dialog"]')) continue;
-
-      const testId = (el.getAttribute('data-testid') || '').toLowerCase();
-      if (testId.startsWith('settings-nav-item-')) continue;
-
-      const txt = (el.textContent || '').trim();
-      const aria = (el.getAttribute('aria-label') || '').trim();
-      const title = (el.getAttribute('title') || '').trim();
-
-      const isSettingsLabel =
-        /^(?:Settings|Open Settings|설정|설정 열기)$/i.test(txt) ||
-        /^(?:Settings|Open Settings|설정|설정 열기)(?:\s*\([^)]+\))?$/i.test(aria) ||
-        /^(?:Settings|Open Settings|설정|설정 열기)(?:\s*\([^)]+\))?$/i.test(title) ||
-        (testId.includes('settings') && !testId.includes('editor') && !testId.includes('notification'));
-
-      if (!isSettingsLabel) continue;
-
+    // 1. Primary: Exact official sidebar Settings button (`data-testid="settings-button"`)
+    const directCandidates = document.querySelectorAll('[data-testid="settings-button"]');
+    for (let i = 0; i < directCandidates.length; i++) {
+      const el = directCandidates[i];
+      if (!el || el.closest('#ag-sidebar-native-widget') || el.closest('[role="dialog"]')) continue;
       const rect = el.getBoundingClientRect();
-      if (rect.width === 0 || rect.height === 0) continue;
-      if (rect.left > 240 || rect.width > 340) continue;
-
-      let score = 0;
-      if (rect.top > vh * 0.45) score += 50;
-      if (rect.top > vh * 0.7) score += 30;
-      if (rect.left < 60) score += 20;
-      if (el.closest('aside, nav')) score += 15;
-      if (/^(?:Settings|설정)$/i.test(txt)) score += 15;
-
-      if (score > bestScore) {
-        bestScore = score;
+      if (rect.width > 0 && rect.height > 0) {
         best = el;
+        break;
+      }
+    }
+
+    // 2. Fallback heuristic scan (relaxed bounds for wide sidebars like 388px+)
+    if (!best) {
+      const maxLeft = Math.max(300, vw * 0.35);
+      const maxWidth = Math.max(600, vw * 0.55);
+      const candidates = document.querySelectorAll('button, a, [role="button"]');
+      let bestScore = -1;
+
+      for (let i = 0; i < candidates.length; i++) {
+        const el = candidates[i];
+        if (el.closest('#ag-sidebar-native-widget')) continue;
+        if (el.closest('[role="dialog"]')) continue;
+
+        const testId = (el.getAttribute('data-testid') || '').toLowerCase();
+        if (testId.startsWith('settings-nav-item-')) continue;
+
+        const txt = (el.textContent || '').trim();
+        const aria = (el.getAttribute('aria-label') || '').trim();
+        const title = (el.getAttribute('title') || '').trim();
+
+        const isSettingsLabel =
+          /^(?:Settings|Open Settings|설정|설정 열기)$/i.test(txt) ||
+          /^(?:Settings|Open Settings|설정|설정 열기)(?:\s*\([^)]+\))?$/i.test(aria) ||
+          /^(?:Settings|Open Settings|설정|설정 열기)(?:\s*\([^)]+\))?$/i.test(title) ||
+          (testId.includes('settings') && !testId.includes('editor') && !testId.includes('notification'));
+
+        if (!isSettingsLabel) continue;
+
+        const rect = el.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) continue;
+        if (rect.left > maxLeft || rect.width > maxWidth) continue;
+
+        let score = 0;
+        if (rect.top > vh * 0.45) score += 50;
+        if (rect.top > vh * 0.7) score += 30;
+        if (rect.left < 60) score += 20;
+        if (el.closest('aside, nav, [role="navigation"]')) score += 20;
+        if (/^(?:Settings|설정)$/i.test(txt)) score += 15;
+
+        if (score > bestScore) {
+          bestScore = score;
+          best = el;
+        }
       }
     }
 
     if (!best) return null;
 
+    // Climb out of single-child wrappers or horizontal flex rows (e.g. Windows WSL label row)
+    // so the widget always mounts directly inside the vertical sidebar footer column.
     let anchor = best;
-    const p = best.parentElement;
-    if (p && p.children.length === 1 && p.parentElement && p.parentElement.tagName !== 'BODY') {
-      const pStyle = window.getComputedStyle(p.parentElement);
-      if (pStyle.display === 'flex' && pStyle.flexDirection === 'column') {
+    for (let step = 0; step < 2; step++) {
+      const p = anchor.parentElement;
+      if (!p || !p.parentElement || p.parentElement.tagName === 'BODY') break;
+      const pStyle = window.getComputedStyle(p);
+      const gpStyle = window.getComputedStyle(p.parentElement);
+      const isRowWrapper = pStyle.display.includes('flex') && pStyle.flexDirection === 'row';
+      const isSingleWrapper = p.children.length === 1;
+      const gpIsColumn = gpStyle.display.includes('flex') && gpStyle.flexDirection === 'column';
+      if (gpIsColumn && (isSingleWrapper || isRowWrapper)) {
         anchor = p;
+      } else {
+        break;
       }
     }
 
@@ -3408,10 +3628,9 @@
       widgetRefs.miniBar.style.display = showMiniBar;
     }
     if (SHOW_USAGE_WIDGET && primaryPct !== null) {
-      const badgePrefix = quotaState && quotaState.activeModelLabel ? `[${quotaState.activeModelLabel}] ` : '';
       const miniBarTitle = isKo
-        ? `${badgePrefix}5시간 한도 ${primaryPct}% 남음`
-        : `${badgePrefix}5-hour limit ${primaryPct}%`;
+        ? `[Gemini] 5시간 한도 ${primaryPct}% 남음`
+        : `[Gemini] 5-hour limit ${primaryPct}%`;
       const miniWidth = primaryPct + '%';
       const warn = primaryPct >= 15 && primaryPct < 40;
       const low = primaryPct < 15;
@@ -3533,6 +3752,7 @@
       if (usageSec) {
         e.preventDefault();
         e.stopPropagation();
+        fetchQuotaFromCloudCodeService(true);
         const MODELS_TAB_RE = /^(?:Models?|Models?\s*&\s*Usage|Usage|모델|모델 및 사용량|사용량)$/i;
         const SIBLING_SETTINGS_TAB_RE = /^(?:General|Application|Appearance|Account|Shortcuts|Permissions|Feedback|Chat Settings|일반|앱 설정|화면 및 테마|계정|단축키|권한|피드백|채팅 설정)$/i;
 
@@ -3920,16 +4140,23 @@
       hydrateQuotaFromBridgeAsync();
       mountSidebarWidget();
       syncQuotaFromReduxStore();
+      fetchQuotaFromCloudCodeService(false);
     }, 250);
     setTimeout(() => {
+      mountSidebarWidget();
       syncQuotaFromReduxStore();
+      fetchQuotaFromCloudCodeService(false);
       scrapeQuotaFromDom();
     }, 1500);
+    setTimeout(() => {
+      fetchQuotaFromCloudCodeService(false);
+    }, 3000);
 
     if (window.__ag_i18n_tick) clearInterval(window.__ag_i18n_tick);
     window.__ag_i18n_tick = setInterval(() => {
       if (!document.body) return;
       syncQuotaFromReduxStore();
+      fetchQuotaFromCloudCodeService(false);
       if (!sidebarWidgetEl || !sidebarWidgetEl.isConnected) {
         mountSidebarWidget();
       } else {

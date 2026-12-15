@@ -801,11 +801,30 @@ ${buildNotificationHelper()}
 
   let patched = code;
 
-  // v2.36.0+ uses `const hubContents = getHubWebContents(win);`
+  // Prefer the exact createWindow Hub WebContents initialization anchor (v44.9+ has an earlier hubContents in bootstrap)
+  const createWinAnchorRegex = /const hubContents = getHubWebContents\(win\);\s*\r?\n\s*if \(!hubContents\) \{\s*\r?\n\s*throw new Error\('Failed to initialize Hub WebContents'\);\s*\r?\n\s*\}/;
+  if (createWinAnchorRegex.test(patched)) {
+    patched = patched.replace(createWinAnchorRegex, (matched) => `${matched}
+    if (!hubContents.__agI18nHooked) {
+        hubContents.__agI18nHooked = true;
+        const __agOnReady = () => __agInjectKoreanUi(hubContents);
+        hubContents.on('dom-ready', __agOnReady);
+        hubContents.on('did-finish-load', __agOnReady);
+        win.on('closed', () => {
+            hubContents.off?.('dom-ready', __agOnReady);
+            hubContents.off?.('did-finish-load', __agOnReady);
+        });
+    }`);
+    patched = patched + '\n' + injectionSnippet;
+    return patched;
+  }
+
+  // Fallback for v2.36.0+ style (`const hubContents = getHubWebContents(win);`)
   const hubContentsAnchor = 'const hubContents = getHubWebContents(win);';
   if (patched.includes(hubContentsAnchor)) {
     const hookBlock = `${hubContentsAnchor}
-    if (hubContents) {
+    if (hubContents && !hubContents.__agI18nHooked) {
+        hubContents.__agI18nHooked = true;
         const __agOnReady = () => __agInjectKoreanUi(hubContents);
         hubContents.on('dom-ready', __agOnReady);
         hubContents.on('did-finish-load', __agOnReady);
