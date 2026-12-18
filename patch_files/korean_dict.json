@@ -1,7 +1,7 @@
 {
   "mode": "korean",
   "showUsageWidget": true,
-  "patchVersion": "1.4.9",
+  "patchVersion": "1.5.0",
   "exact": {
     "File": "파일",
     "Edit": "편집",
