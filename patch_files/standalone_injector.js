@@ -2344,7 +2344,8 @@
       return true;
     }
     const cls = typeof el.className === 'string' ? el.className : '';
-    if (cls && /\bmaterial-(?:icons|symbols)\b/.test(cls) && el.children.length === 0) {
+    // Match whole class tokens only: Tailwind variants like "[&:has(>.material-symbols-outlined)]:pl-1.5" are not icons
+    if (cls && /(?:^|\s)material-(?:icons|symbols)/.test(cls) && el.children.length === 0) {
       return true;
     }
     return false;
@@ -2800,7 +2801,7 @@
     // Avoid translating conversation list titles with open-ended verb rules; allow in main workspace/activity UI
     const allowVerbs = !(parent.closest && parent.closest('aside, nav'));
     let translated = null;
-    if (trimmed === 'New' && parent.closest && parent.closest('[role="menu"], [role="listbox"], [role="option"], [role="menuitem"], [data-radix-popper-content-wrapper]')) {
+    if (trimmed === 'New' && parent.closest && parent.closest('[role="menu"], [role="listbox"], [role="option"], [role="menuitem"], [data-radix-popper-content-wrapper], [data-testid="customization-new-badge"]')) {
       translated = '신규';
     } else {
       translated = translateString(trimmed, allowVerbs);
@@ -3293,7 +3294,7 @@
           if (
             p.getAttribute('aria-hidden') === 'true' ||
             p.closest('[aria-hidden="true"]') ||
-            /\b(?:material-icons|material-symbols|google-symbols)\b/.test(pCls)
+            /(?:^|\s)(?:material-icons|material-symbols|google-symbols)/.test(pCls)
           ) {
             continue;
           }
@@ -4165,5 +4166,42 @@
     }, 30000);
   }
 
+  // The app ships its own Korean catalog (/i18n/ko.json) but keeps it switched off.
+  // Pair it with /i18n/en.json by message id to fill whatever korean_dict.json lacks.
+  // ponytail: messages with $PLACEHOLDER$ are skipped; turn them into DYNAMIC_PATTERNS if they matter.
+  function loadOfficialCatalog() {
+    if (!/^https?:$/.test(location.protocol) || typeof fetch !== 'function') return;
+    const get = (l) =>
+      fetch('/i18n/' + l + '.json', { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : null));
+    Promise.all([get('en'), get('ko')])
+      .then(([en, ko]) => {
+        if (!en || !ko) return;
+        let added = 0;
+        for (const id in en) {
+          const e = en[id] && en[id].message;
+          const k = ko[id] && ko[id].message;
+          // length < 3 skips weekday letters like "S" / "T" that mean different days in different places
+          if (typeof e !== 'string' || typeof k !== 'string' || e === k || e.length < 3) continue;
+          if (/\$[A-Z0-9_]+\$|[\r\n]/.test(e)) continue;
+          const lk = e.toLowerCase();
+          if (lk in EXACT_LOWER) continue; // korean_dict.json wins
+          EXACT[e] = k;
+          EXACT_LOWER[lk] = k;
+          TRANSLATED_VALUES.add(k);
+          added++;
+        }
+        if (!added || currentMode !== MODES.KOREAN || !document.documentElement) return;
+        isProcessing = true;
+        try {
+          walkTranslateSubtree(document.documentElement);
+        } finally {
+          if (activeObserver) activeObserver.takeRecords();
+          isProcessing = false;
+        }
+      })
+      .catch(() => {});
+  }
+
   startObserver();
+  loadOfficialCatalog();
 })();
