@@ -1,27 +1,52 @@
-# Hantigravity — Google Antigravity 한글 패치
+<div align="center">
 
-Google Antigravity 데스크톱 앱용 오픈소스 한글 패치입니다.  
-[hermits-diner/antigravity-korean](https://github.com/hermits-diner/antigravity-korean)을 기반으로 UI/UX 개편, 자동 업데이트, 모델 사용량 위젯, 추가 번역을 확장했습니다.
+<img src="assets/banner.png" alt="안티그래비티 한글패치" width="560">
 
-## 주요 기능
+# Hantigravity
 
-- **한국어 UI & 즉시 언어 전환**: 앱 전반의 UI를 한국어로 제공하며, 좌측 하단 버튼으로 한국어 / English를 즉시 전환할 수 있습니다.
-- **Pretendard 폰트 내장**: 별도 폰트 설치 없이 깔끔한 한글 폰트를 적용합니다. (코드 에디터·터미널 고정폭 폰트 유지)
-- **모델 사용량 위젯 (선택)**: 좌측 하단에 5시간·주간 한도 잔여율과 초기화 남은 시간을 표시합니다.
-- **업데이트 자동 한글 패치**: Antigravity가 새 버전으로 업데이트되어 패치가 풀리면 백그라운드에서 자동으로 감지해 한글 패치를 다시 적용합니다.
-- **자동 업데이트**: 실행 시 GitHub 최신 릴리즈를 자동으로 확인하고 업데이트합니다.
-- **원본 백업 및 복원**: 최초 패치 시 원본을 자동 백업하며, 언제든 버튼 한 번으로 영문 원본으로 복원할 수 있습니다.
+**구글아, 언제 한글 지원해 줄 거니? 🥲**<br>
+기다리다 지쳐서 직접 만든 Google Antigravity 한글 패치
 
-## 사용 방법
+[![최신 버전](https://img.shields.io/github/v/release/cordmin/Hantigravity?label=%EC%B5%9C%EC%8B%A0%20%EB%B2%84%EC%A0%84&color=3b82f6)](https://github.com/cordmin/Hantigravity/releases/latest) [![다운로드](https://img.shields.io/github/downloads/cordmin/Hantigravity/total?label=%EB%8B%A4%EC%9A%B4%EB%A1%9C%EB%93%9C&color=8b5cf6)](https://github.com/cordmin/Hantigravity/releases) ![Windows](https://img.shields.io/badge/Windows-0078D4?logo=windows&logoColor=white) [![MIT](https://img.shields.io/badge/license-MIT-22c55e)](LICENSE)
 
-1. [Releases](https://github.com/cordmin/Hantigravity/releases/latest)에서 최신 ZIP 파일을 내려받아 압축을 풉니다.
-2. **`한글패치실행.vbs`**을 실행합니다.
-3. 기본 시작 언어와 모델 사용량 위젯 사용 여부를 선택한 뒤 **[한글 패치 실행]**을 누릅니다.
-4. 패치를 해제하려면 **[원본 상태 복원]**을 누르세요.
+### [⬇️ 최신 버전 내려받기](https://github.com/cordmin/Hantigravity/releases/latest)
 
-## 라이선스 및 출처
+</div>
 
-- **원 저작자**: [hermits-diner/antigravity-korean](https://github.com/hermits-diner/antigravity-korean) — MIT License
-- **본 프로젝트**: [cordmin/Hantigravity](https://github.com/cordmin/Hantigravity) — MIT License
-- **내장 폰트**: [Pretendard Variable](https://github.com/orioncactus/pretendard) — SIL OFL 1.1 ([OFL.txt](patch_files/fonts/OFL.txt))
-- 자세한 내용은 [LICENSE](LICENSE)를 참고하세요.
+<br>
+
+<p align="center">
+  <img src="assets/screenshot.png" alt="한글 패치를 적용한 Antigravity 화면" width="100%">
+</p>
+
+## ✨ 이런 점이 좋아요
+
+- 🌏 **구석구석 한국어** — 메뉴, 설정, 알림, 스킬 설명까지 자연스러운 한국어로
+- 🔤 **Pretendard 글꼴** — 따로 설치하지 않아도 깔끔한 한글 글꼴 적용
+- 🔁 **한/영 바로 전환** — 왼쪽 아래 버튼 하나로 한국어 ↔ English
+- 📊 **모델 사용량 위젯** — 5시간·주간 한도가 얼마나 남았는지 한눈에
+- 🔄 **알아서 업데이트** — 앱이 업데이트돼 패치가 풀려도 자동으로 다시 적용
+- ⏪ **언제든 원래대로** — 버튼 한 번이면 영어 원본으로 복원
+
+## 🚀 설치는 3단계면 끝
+
+1. [**Releases**](https://github.com/cordmin/Hantigravity/releases/latest)에서 `Hantigravity-vX.X.X.zip`을 받아 압축을 풀어요.
+2. `한글패치실행.vbs`를 더블클릭해요.
+3. **[한글 패치 적용]** 을 누르면 끝!
+
+> 💡 원래대로 돌리고 싶다면 같은 창에서 **[원본 복원]** 을 누르세요.
+
+## 🐛 번역이 어색하거나 영어가 남아 있나요?
+
+[이슈](https://github.com/cordmin/Hantigravity/issues)에 화면 캡처와 함께 남겨 주세요. 다음 버전에 반영할게요.
+
+## 🙏 고마운 분들
+
+- 원작 · [hermits-diner/antigravity-korean](https://github.com/hermits-diner/antigravity-korean) (MIT)
+- 글꼴 · [Pretendard](https://github.com/orioncactus/pretendard) by orioncactus (SIL OFL 1.1)
+
+<br>
+
+<div align="center">
+<sub>MIT License · Google Antigravity는 Google의 상표이며, 이 프로젝트는 Google과 관계없는 비공식 한글 패치입니다.</sub>
+</div>
