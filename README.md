@@ -16,7 +16,7 @@
 <br>
 
 <p align="center">
-  <img src="assets/screenshot.png" alt="한글 패치를 적용한 Antigravity 화면" width="100%">
+  <img src="assets/screenshot-settings.png" alt="한글 패치를 적용한 Antigravity 화면" width="100%">
 </p>
 
 ## ✨ 이런 점이 좋아요
