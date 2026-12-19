@@ -2743,6 +2743,22 @@
       return;
     }
 
+    // "/" and "@" menu: keep item names as typed (e.g. /goal), translate the description as one sentence
+    // even when fuzzy-match highlights split it into several text nodes.
+    if (parent.closest) {
+      if (
+        parent.closest('[data-testid="menu-option-label"], [data-testid="hover-card-title"]') &&
+        !parent.closest('[data-testid="menu-category-row"]')
+      ) {
+        return;
+      }
+      const menuDesc = parent.closest('[data-testid="menu-option-description"]');
+      if (menuDesc) {
+        translateMenuOptionDescription(menuDesc);
+        return;
+      }
+    }
+
     const deleteProjBtn = parent.closest && parent.closest('[data-testid="delete-project-button"]');
     if (deleteProjBtn) {
       translateDeleteProjectButton(deleteProjBtn);
@@ -2946,6 +2962,22 @@
       observeSubDocIfNeeded(subDocs[i]);
       walkTranslateSubtree(subDocs[i].body);
     }
+  }
+
+  function translateMenuOptionDescription(el) {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    let cur;
+    while ((cur = walker.nextNode())) nodes.push(cur);
+    if (nodes.length === 0) return;
+    const full = nodes
+      .map((n) => (lastTranslatedMap.get(n) === n.nodeValue && originalTextMap.has(n) ? originalTextMap.get(n) : n.nodeValue))
+      .join('')
+      .trim();
+    const translated = translateString(full, false);
+    if (!translated) return;
+    setTextNodeTranslated(nodes[0], translated);
+    for (let i = 1; i < nodes.length; i++) setTextNodeTranslated(nodes[i], '');
   }
 
   function restoreOriginalDom(root) {

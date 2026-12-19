@@ -12,7 +12,7 @@ try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 } catch {}
 
-$PatchAppVersion = "1.5.0"
+$PatchAppVersion = "1.5.1"
 $GitHubRepo      = "cordmin/Hantigravity"
 $ReleaseApiUrl   = "https://api.github.com/repos/$GitHubRepo/releases/latest"
 $script:IsPostUpdate = [bool]$PostUpdate
